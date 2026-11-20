@@ -33,6 +33,7 @@ from functions.main_hub.plot_editor import (
 )
 
 from setup_engine import SetupSession
+from processing_engine import ProcessingSession
 
 VISIBLE_FIELDS = {
     section: tuple({"id": field, "label": LABELS.get(field, field.replace("_", " ").capitalize())}
@@ -46,11 +47,14 @@ class Session:
         self.runs = {}
         self.preview = None
         self.setup = SetupSession(WORKSPACE)
+        self.processing = ProcessingSession(WORKSPACE)
 
     def handle(self, request):
         action = request["action"]
         if action == "setup":
             return self.setup.handle(request["setup"])
+        if action == "process":
+            return self.processing.handle(request["processing"])
         if action == "runs":
             self.runs = {
                 run.name: run for run in discover_runs(WORKSPACE / "experiment_data")

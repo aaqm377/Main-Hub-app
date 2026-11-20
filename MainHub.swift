@@ -65,6 +65,7 @@ private struct Request: Encodable {
     var token: String? = nil
     var changes: [String: String]? = nil
     var setup: SetupRequest? = nil
+    var processing: ProcessingRequest? = nil
 }
 
 private struct Reply<Value: Decodable>: Decodable {
@@ -196,6 +197,11 @@ private final class Editor: ObservableObject {
     func setup(_ request: SetupRequest) async throws -> SetupReply {
         guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
         return try await engine.request(Request(action: "setup", setup: request))
+    }
+
+    func process(_ request: ProcessingRequest) async throws -> ProcessingReply {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: "process", processing: request))
     }
 
     func catalog(_ action: String) async throws -> [CatalogItem] {
@@ -656,6 +662,7 @@ private struct PlotWindow: View {
 private struct DesktopWorkspace: View {
     @StateObject private var editor = Editor()
     @State private var hub = "Run Hub"
+    @State private var experimentTab = "Setup"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -673,11 +680,17 @@ private struct DesktopWorkspace: View {
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }.padding(12)
             Divider()
+            if hub == "Experiment Hub" {
+                Picker("Experiment workspace", selection: $experimentTab) {
+                    Text("Setup").tag("Setup")
+                    Text("Process").tag("Process")
+                }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
+            }
             ZStack {
                 SetupWorkspace(workspace: editor.workspace, send: editor.setup)
-                    .opacity(hub == "Experiment Hub" ? 1 : 0)
-                    .allowsHitTesting(hub == "Experiment Hub")
-                    .accessibilityHidden(hub != "Experiment Hub")
+                    .opacity(hub == "Experiment Hub" && experimentTab == "Setup" ? 1 : 0)
+                    .allowsHitTesting(hub == "Experiment Hub" && experimentTab == "Setup")
+                    .accessibilityHidden(hub != "Experiment Hub" || experimentTab != "Setup")
                 activeHub
             }
         }
@@ -688,7 +701,9 @@ private struct DesktopWorkspace: View {
     @ViewBuilder private var activeHub: some View {
             switch hub {
             case "Experiment Hub":
-                EmptyView()
+                if experimentTab == "Process" {
+                    ProcessingWorkspace(workspace: editor.workspace, send: editor.process)
+                }
             case "Study Hub":
                 CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("studies") }) { item in
                     VStack(alignment: .leading) {
