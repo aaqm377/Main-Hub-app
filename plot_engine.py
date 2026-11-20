@@ -32,6 +32,8 @@ from functions.main_hub.plot_editor import (
     select_plot_editor_recreation_source,
 )
 
+from setup_engine import SetupSession
+
 VISIBLE_FIELDS = {
     section: tuple({"id": field, "label": LABELS.get(field, field.replace("_", " ").capitalize())}
                    for field in fields if not field.startswith("_"))
@@ -43,9 +45,12 @@ class Session:
     def __init__(self):
         self.runs = {}
         self.preview = None
+        self.setup = SetupSession(WORKSPACE)
 
     def handle(self, request):
         action = request["action"]
+        if action == "setup":
+            return self.setup.handle(request["setup"])
         if action == "runs":
             self.runs = {
                 run.name: run for run in discover_runs(WORKSPACE / "experiment_data")

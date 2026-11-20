@@ -64,6 +64,7 @@ private struct Request: Encodable {
     var fields: PlotFields? = nil
     var token: String? = nil
     var changes: [String: String]? = nil
+    var setup: SetupRequest? = nil
 }
 
 private struct Reply<Value: Decodable>: Decodable {
@@ -190,6 +191,11 @@ private final class Editor: ObservableObject {
         if let path = UserDefaults.standard.string(forKey: "MainHubWorkspace") {
             await connect(URL(fileURLWithPath: path))
         }
+    }
+
+    func setup(_ request: SetupRequest) async throws -> SetupReply {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: "setup", setup: request))
     }
 
     func catalog(_ action: String) async throws -> [CatalogItem] {
@@ -660,13 +666,29 @@ private struct DesktopWorkspace: View {
                 }
                 Spacer()
                 Picker("Hub", selection: $hub) {
+                    Text("Experiment Hub").tag("Experiment Hub")
                     Text("Run Hub").tag("Run Hub")
                     Text("Study Hub").tag("Study Hub")
                     Text("Plasmid Hub").tag("Plasmid Hub")
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }.padding(12)
             Divider()
+            ZStack {
+                SetupWorkspace(workspace: editor.workspace, send: editor.setup)
+                    .opacity(hub == "Experiment Hub" ? 1 : 0)
+                    .allowsHitTesting(hub == "Experiment Hub")
+                    .accessibilityHidden(hub != "Experiment Hub")
+                activeHub
+            }
+        }
+        .frame(minWidth: 780, minHeight: 500)
+        .task { await editor.restoreWorkspace() }
+    }
+
+    @ViewBuilder private var activeHub: some View {
             switch hub {
+            case "Experiment Hub":
+                EmptyView()
             case "Study Hub":
                 CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("studies") }) { item in
                     VStack(alignment: .leading) {
@@ -716,9 +738,6 @@ private struct DesktopWorkspace: View {
             default:
                 PlotWindow(editor: editor)
             }
-        }
-        .frame(minWidth: 780, minHeight: 500)
-        .task { await editor.restoreWorkspace() }
     }
 }
 
