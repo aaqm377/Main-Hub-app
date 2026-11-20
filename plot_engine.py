@@ -34,6 +34,7 @@ from functions.main_hub.plot_editor import (
 
 from setup_engine import SetupSession
 from processing_engine import ProcessingSession
+from results_engine import ResultsSession
 
 VISIBLE_FIELDS = {
     section: tuple({"id": field, "label": LABELS.get(field, field.replace("_", " ").capitalize())}
@@ -48,6 +49,7 @@ class Session:
         self.preview = None
         self.setup = SetupSession(WORKSPACE)
         self.processing = ProcessingSession(WORKSPACE)
+        self.results = ResultsSession(WORKSPACE)
 
     def handle(self, request):
         action = request["action"]
@@ -58,7 +60,7 @@ class Session:
         if action == "runs":
             self.runs = {
                 run.name: run for run in discover_runs(WORKSPACE / "experiment_data")
-                if (run.path / "results").is_dir() and run.path.resolve().parent == WORKSPACE / "experiment_data"
+                if (run.has_config or run.has_results) and run.path.resolve().parent == WORKSPACE / "experiment_data"
             }
             return list(self.runs)
         if action == "plasmids":
@@ -83,6 +85,8 @@ class Session:
             ]
             return families + snapshots
         run = self.runs[request["run"]]
+        if action == "results":
+            return self.results.handle(run, request["results"])
         if action == "plots":
             return [{"id": plot.id, "label": plot.label} for plot in list_editable_plot_recipes(run)]
 

@@ -66,6 +66,7 @@ private struct Request: Encodable {
     var changes: [String: String]? = nil
     var setup: SetupRequest? = nil
     var processing: ProcessingRequest? = nil
+    var results: ResultsRequest? = nil
 }
 
 private struct Reply<Value: Decodable>: Decodable {
@@ -202,6 +203,11 @@ private final class Editor: ObservableObject {
     func process(_ request: ProcessingRequest) async throws -> ProcessingReply {
         guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
         return try await engine.request(Request(action: "process", processing: request))
+    }
+
+    func results(_ request: ResultsRequest) async throws -> ResultsReply {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: "results", run: request.run, results: request))
     }
 
     func catalog(_ action: String) async throws -> [CatalogItem] {
@@ -663,6 +669,7 @@ private struct DesktopWorkspace: View {
     @StateObject private var editor = Editor()
     @State private var hub = "Run Hub"
     @State private var experimentTab = "Setup"
+    @State private var runTab = "Edit a plot"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -684,6 +691,12 @@ private struct DesktopWorkspace: View {
                 Picker("Experiment workspace", selection: $experimentTab) {
                     Text("Setup").tag("Setup")
                     Text("Process").tag("Process")
+                }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
+            }
+            if hub == "Run Hub" {
+                Picker("Run workspace", selection: $runTab) {
+                    Text("Results").tag("Results")
+                    Text("Edit a plot").tag("Edit a plot")
                 }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
             }
             ZStack {
@@ -716,6 +729,7 @@ private struct DesktopWorkspace: View {
                             Menu("Open Linked Run") {
                                 ForEach(linked, id: \.self) { id in
                                     Button(id) {
+                                        runTab = "Results"
                                         hub = "Run Hub"
                                         Task { await editor.chooseRun(id) }
                                     }.disabled(!editor.runs.contains(id))
@@ -751,7 +765,19 @@ private struct DesktopWorkspace: View {
                     }.padding()
                 }
             default:
-                PlotWindow(editor: editor)
+                if runTab == "Results" {
+                    VStack {
+                        Picker("Run", selection: Binding(get: { editor.run }, set: { id in
+                            Task { await editor.chooseRun(id) }
+                        })) {
+                            Text("Choose a run").tag("")
+                            ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
+                        }.padding(.horizontal).disabled(editor.busy)
+                        ResultsBrowser(run: editor.run, send: editor.results).id(editor.run)
+                    }
+                } else {
+                    PlotWindow(editor: editor)
+                }
             }
     }
 }
