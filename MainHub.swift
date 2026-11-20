@@ -832,13 +832,6 @@ private struct WorkspaceLifecycle: Decodable {
     let resultsAvailable: Bool
 }
 
-private enum WorkspaceHub: String, CaseIterable {
-    case experiment = "Experiment Hub"
-    case run = "Run Hub"
-    case study = "Study Hub"
-    case plasmid = "Plasmid Hub"
-}
-
 private enum ExperimentPage: String, CaseIterable {
     case setup = "Set up a new run"
     case process = "Process a run"
@@ -851,7 +844,7 @@ private enum RunPage: String, CaseIterable {
 
 private struct DesktopWorkspace: View {
     @StateObject private var editor = Editor()
-    @State private var hub = WorkspaceHub.experiment
+    @State private var hub: WorkspaceHub?
     @State private var experimentPage = ExperimentPage.setup
     @State private var runPage = RunPage.results
     @State private var lifecycle: WorkspaceLifecycle?
@@ -871,22 +864,7 @@ private struct DesktopWorkspace: View {
             if editor.workspace == nil {
                 welcome
             } else {
-                workspaceHeader
-                Divider()
-                if hub == .experiment { experimentHeader }
-                if hub == .run { tabRow("Run tools", values: RunPage.allCases, selection: $runPage) }
-                ZStack {
-                    // Keep the draft mounted while users visit another hub or process a run.
-                    SetupWorkspace(workspace: editor.workspace, selectedRun: editor.run,
-                                   revision: catalogRevision, send: editor.setup,
-                                   onSaved: { name in updateCatalog(selecting: name, openProcess: true) },
-                                   onRenamed: { name in updateCatalog(selecting: name) })
-                        .opacity(showSetup ? 1 : 0)
-                        .allowsHitTesting(showSetup)
-                        .accessibilityHidden(!showSetup)
-                    activeHub
-                }
-                .frame(maxHeight: .infinity)
+                workspace
             }
         }
         .navigationTitle("Main Hub")
@@ -899,7 +877,7 @@ private struct DesktopWorkspace: View {
                 .help("Open another experiments workspace")
             }
         }
-        .frame(minWidth: 850, minHeight: 610)
+        .frame(minWidth: 940, minHeight: 610)
         .task { await editor.restoreWorkspace() }
         .task(id: LifecycleKey(workspace: editor.workspace, run: editor.run, revision: catalogRevision, hub: hub,
                                page: experimentPage)) {
@@ -921,16 +899,43 @@ private struct DesktopWorkspace: View {
         let workspace: URL?
         let run: String
         let revision: Int
-        let hub: WorkspaceHub
+        let hub: WorkspaceHub?
         let page: ExperimentPage
     }
 
     private var showSetup: Bool { hub == .experiment && experimentPage == .setup }
 
+    private var workspace: some View {
+        HStack(spacing: 0) {
+            if let hub {
+                HubSidebar(current: hub, select: { self.hub = $0 })
+                Divider()
+            }
+            VStack(spacing: 0) {
+                workspaceHeader
+                Divider()
+                if hub == .experiment { experimentHeader }
+                if hub == .run { tabRow("Run tools", values: RunPage.allCases, selection: $runPage) }
+                ZStack {
+                    // Keep the draft mounted while users visit Home, another hub, or Process.
+                    SetupWorkspace(workspace: editor.workspace, selectedRun: editor.run,
+                                   revision: catalogRevision, send: editor.setup,
+                                   onSaved: { name in updateCatalog(selecting: name, openProcess: true) },
+                                   onRenamed: { name in updateCatalog(selecting: name) })
+                        .opacity(showSetup ? 1 : 0)
+                        .allowsHitTesting(showSetup)
+                        .accessibilityHidden(!showSetup)
+                    activeHub
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+    }
+
     private var workspaceHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Experiment main hub").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(hub?.rawValue ?? "Main Hub").font(.title.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if let url = editor.workspace {
                     Label(url.lastPathComponent, systemImage: "folder")
@@ -955,7 +960,6 @@ private struct DesktopWorkspace: View {
                 Text(lifecycle.status + " · " + lifecycle.summary)
                     .font(.caption).foregroundStyle(.secondary)
             }
-            tabRow("Hubs", values: WorkspaceHub.allCases, selection: $hub)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
@@ -1010,7 +1014,6 @@ private struct DesktopWorkspace: View {
 
     private var experimentHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Experiment Hub").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if let lifecycle {
                 HStack(spacing: 8) {
                     ForEach(lifecycle.steps) { step in
@@ -1107,6 +1110,8 @@ private struct DesktopWorkspace: View {
 
     @ViewBuilder private var activeHub: some View {
         switch hub {
+        case nil:
+            HubHome { hub = $0 }
         case .experiment:
             if experimentPage == .process {
                 ProcessingWorkspace(workspace: editor.workspace, run: editor.run,
