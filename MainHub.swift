@@ -192,6 +192,11 @@ private final class Editor: ObservableObject {
         }
     }
 
+    func catalog(_ action: String) async throws -> [CatalogItem] {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: action))
+    }
+
     func chooseRun(_ id: String) async {
         await perform {
             guard let engine else { return }
@@ -578,14 +583,13 @@ private struct PlotOptions: View {
 }
 
 private struct PlotWindow: View {
-    @StateObject private var editor = Editor()
+    @ObservedObject var editor: Editor
     @State private var confirmSave = false
 
     var body: some View {
         HSplitView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Button("Open Workspace…", action: editor.chooseWorkspace)
                     if let workspace = editor.workspace {
                         Text(workspace.path)
                             .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -637,18 +641,92 @@ private struct PlotWindow: View {
             }
         }
         .frame(minWidth: 780, minHeight: 500)
-        .task { await editor.restoreWorkspace() }
         .confirmationDialog("Save a new plot iteration?", isPresented: $confirmSave) {
             Button("Save Iteration") { Task { await editor.save() } }
         }
     }
 }
 
+private struct DesktopWorkspace: View {
+    @StateObject private var editor = Editor()
+    @State private var hub = "Run Hub"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Open Workspace…", action: editor.chooseWorkspace).disabled(editor.busy)
+                if let workspace = editor.workspace {
+                    Text(workspace.lastPathComponent).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("Hub", selection: $hub) {
+                    Text("Run Hub").tag("Run Hub")
+                    Text("Study Hub").tag("Study Hub")
+                    Text("Plasmid Hub").tag("Plasmid Hub")
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            }.padding(12)
+            Divider()
+            switch hub {
+            case "Study Hub":
+                CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("studies") }) { item in
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text(item.title).font(.headline)
+                            Spacer()
+                            Button("Open Markdown") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
+                        }
+                        if let linked = item.runs, !linked.isEmpty {
+                            Menu("Open Linked Run") {
+                                ForEach(linked, id: \.self) { id in
+                                    Button(id) {
+                                        hub = "Run Hub"
+                                        Task { await editor.chooseRun(id) }
+                                    }.disabled(!editor.runs.contains(id))
+                                }
+                            }
+                        }
+                        ScrollView {
+                            Text(item.body ?? "").textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }.padding()
+                }
+            case "Plasmid Hub":
+                CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("plasmids") }) { item in
+                    VStack(alignment: .leading) {
+                        Text(item.title).font(.headline)
+                        Text(item.detail).foregroundStyle(.secondary)
+                        HStack {
+                            Button("Open SVG") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
+                            Menu("Resources") {
+                                ForEach(item.links ?? []) { resource in
+                                    Button(resource.label + " · " + URL(fileURLWithPath: resource.path).lastPathComponent) {
+                                        NSWorkspace.shared.open(URL(fileURLWithPath: resource.path))
+                                    }
+                                }
+                            }.disabled(item.links?.isEmpty != false)
+                        }
+                        if let svg = try? String(contentsOfFile: item.path, encoding: .utf8) {
+                            SVGPreview(svg: svg).accessibilityLabel("Plasmid map")
+                        } else {
+                            Text("The indexed SVG could not be read.")
+                        }
+                    }.padding()
+                }
+            default:
+                PlotWindow(editor: editor)
+            }
+        }
+        .frame(minWidth: 780, minHeight: 500)
+        .task { await editor.restoreWorkspace() }
+    }
+}
+
 @main
 struct MainHubDesktop: App {
     var body: some Scene {
-        Window("Main Hub · Plot Editor", id: "main") {
-            PlotWindow()
+        Window("Main Hub", id: "main") {
+            DesktopWorkspace()
         }
         .defaultSize(width: 1150, height: 720)
     }

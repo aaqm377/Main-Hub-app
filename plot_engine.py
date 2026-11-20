@@ -13,6 +13,9 @@ from functions.main_hub.controller import discover_runs
 from functions.main_hub.condition_batch import batch_appearance_update
 from functions.main_hub.condition_presets import condition_presets
 from functions.main_hub.plot_edit_changes import LABELS, SECTION_FIELDS
+from functions.main_hub.family_browser import discover_family_dossiers
+from functions.main_hub.plasmid_browser import discover_plasmid_maps
+from functions.main_hub.synthesis_browser import discover_family_synthesis_snapshots
 from functions.plotting.legend_labels import legend_field_options
 from functions.plotting.plot_labels import X_LABEL_FIELDS
 from functions.main_hub.plot_editor import (
@@ -49,6 +52,27 @@ class Session:
                 if (run.path / "results").is_dir() and run.path.resolve().parent == WORKSPACE / "experiment_data"
             }
             return list(self.runs)
+        if action == "plasmids":
+            return [{"id": str(item.path), "title": item.identifier, "group": item.category,
+                     "detail": item.name, "search": item.search_text, "path": str(item.path),
+                     "links": [{"label": label, "path": str(path)} for label, path in item.resources]}
+                    for item in discover_plasmid_maps()]
+        if action == "studies":
+            docs = WORKSPACE / "docs/experiments"
+            families = [
+                {"id": "dossier:" + item.family_id, "title": f"{item.family_index} · {item.title}",
+                 "group": "Family dossiers", "path": str(item.path), "body": item.body,
+                 "detail": f"{len(item.run_ids)} runs · {item.conclusion_count} conclusions",
+                 "runs": item.run_ids}
+                for item in discover_family_dossiers(docs / "families")
+            ]
+            snapshots = [
+                {"id": "synthesis:" + item.key, "title": f"{item.scope_id} · {item.version}",
+                 "group": "Family syntheses", "path": str(item.path), "body": item.body,
+                 "detail": f"{len(item.run_ids)} runs · {item.generated_at}", "runs": item.run_ids}
+                for item in discover_family_synthesis_snapshots(docs / "syntheses")
+            ]
+            return families + snapshots
         run = self.runs[request["run"]]
         if action == "plots":
             return [{"id": plot.id, "label": plot.label} for plot in list_editable_plot_recipes(run)]

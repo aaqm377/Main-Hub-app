@@ -1,0 +1,91 @@
+import AppKit
+import SwiftUI
+
+struct CatalogItem: Decodable, Identifiable {
+    struct Resource: Decodable, Identifiable {
+        let label: String
+        let path: String
+        var id: String { label + ":" + path }
+    }
+
+    let id: String
+    let title: String
+    let group: String
+    let detail: String
+    let path: String
+    let search: String?
+    let body: String?
+    let links: [Resource]?
+    let runs: [String]?
+}
+
+struct CatalogBrowser<Detail: View>: View {
+    let workspace: URL?
+    let load: () async throws -> [CatalogItem]
+    @ViewBuilder let detail: (CatalogItem) -> Detail
+
+    @State private var items: [CatalogItem] = []
+    @State private var search = ""
+    @State private var group = ""
+    @State private var selection: String?
+    @State private var error = ""
+    @State private var busy = false
+
+    var body: some View {
+        HSplitView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    TextField("Search", text: $search).textFieldStyle(.roundedBorder)
+                    Button("Refresh") { Task { await refresh() } }.disabled(workspace == nil || busy)
+                }
+                Picker("Category", selection: $group) {
+                    Text("All categories").tag("")
+                    ForEach(Array(Set(items.map(\.group))).sorted(), id: \.self) { Text($0).tag($0) }
+                }
+                if busy { ProgressView().controlSize(.small) }
+                if !error.isEmpty { Text(error).foregroundStyle(.red) }
+                List(filtered, selection: $selection) { item in
+                    VStack(alignment: .leading) {
+                        Text(item.title)
+                        Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                    }.tag(item.id)
+                }
+            }
+            .padding(12)
+            .frame(minWidth: 290, idealWidth: 340)
+
+            if let item = filtered.first(where: { $0.id == selection }) {
+                detail(item).id(item.id).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text(workspace == nil ? "Open an experiments workspace first." : "Select an item to view it.")
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: workspace) { await refresh() }
+    }
+
+    private var filtered: [CatalogItem] {
+        let terms = search.split(whereSeparator: \.isWhitespace)
+        return items.filter { item in
+            let text = [item.title, item.detail, item.group, item.search ?? ""].joined(separator: " ")
+            return (group.isEmpty || group == item.group) && terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+        }
+    }
+
+    @MainActor private func refresh() async {
+        guard workspace != nil else { items = []; return }
+        busy = true
+        defer { busy = false }
+        do {
+            let loaded = try await load()
+            guard !Task.isCancelled else { return }
+            items = loaded
+            error = ""
+            if !items.contains(where: { $0.group == group }) { group = "" }
+        } catch {
+            guard !Task.isCancelled else { return }
+            items = []
+            self.error = error.localizedDescription
+        }
+    }
+}
