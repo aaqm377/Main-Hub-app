@@ -1,19 +1,34 @@
 """Native setup draft commands using Main Hub's workbook and YAML services."""
 
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from functions.main_hub.condition_planning import CONDITION_PLAN_COLUMNS
+from functions.main_hub.condition_planning import (
+    CONDITION_PLAN_COLUMNS, condition_plan_csv, condition_plan_markdown,
+    normalize_condition_plan,
+)
 from functions.main_hub.config_builder import (
-    build_master_config_preview, discover_config_modules, parse_master_config_draft,
+    DEFAULT_SETUP_MODULE_TYPES, build_master_config_preview, discover_config_modules, modules_for_step,
+    parse_master_config_draft, write_master_config,
 )
-from functions.main_hub.controller import discover_runs
+from functions.main_hub.controller import (
+    discover_runs, launch_template_designer,
+)
 from functions.main_hub.integrated_setup import (
-    LAYOUT_FIELDS, apply_well_values, build_plate_setup_preview,
-    plate_widget_cells, propose_setup, save_integrated_setup,
+    LAYOUT_FIELDS, build_plate_setup_preview,
+    plate_widget_cells, prepare_well_editor_selection, propose_setup, save_integrated_setup,
 )
-from functions.main_hub.setup_session import initialize_setup
+from functions.main_hub.run_rename import plan_run_rename, rename_run
+from functions.main_hub.setup_actions import (
+    ApplyWellValuesAction, ChangePlateTypeAction, ClearWellValuesAction,
+    perform_clipboard_action, perform_layout_action,
+)
+from functions.main_hub.setup_persistence import SETUP_FILES
+from functions.main_hub.setup_session import (
+    add_setup_plate, initialize_setup, prepare_setup_save, remove_selected_setup_plate,
+)
 
 
 class SetupSession:
@@ -22,79 +37,175 @@ class SetupSession:
         self.root = (workspace / "experiment_data").resolve()
         self.draft = None
         self.review = None
+        self.clipboard = None
+        self.rename_preview = None
+        self.original = None
+        self.standalone_config = None
 
     def handle(self, request):
         action = request["action"]
         if action == "catalog":
             runs = discover_runs(self.root)
             modules = discover_config_modules(self.workspace / "functions")
-            return {"sources": [r.name for r in runs if r.path.resolve().parent == self.root
-                                and (r.path / "gen_template_info.yaml").is_file()],
-                    "modules": [{"id": m.key, "label": m.label, "stage": m.step} for m in modules],
+            default_modules = {}
+            for step, preferred in DEFAULT_SETUP_MODULE_TYPES.items():
+                options = modules_for_step(modules, step)
+                if options:
+                    default_modules[step] = next((m.key for m in options if m.module_type == preferred),
+                                                 options[0].key)
+            sources = [r for r in runs if r.path.resolve().parent == self.root
+                       and (r.path / "gen_template_info.yaml").is_file()]
+            return {"sources": [r.name for r in sources], "editSources": [r.name for r in sources if r.has_config],
+                    "modules": [{"id": m.key, "label": m.label, "stage": m.step,
+                                 "description": m.description} for m in modules], "defaultModules": default_modules,
                     "layoutFields": LAYOUT_FIELDS, "conditionColumns": CONDITION_PLAN_COLUMNS}
 
+        if action == "legacy":
+            result = launch_template_designer(request["family"], plate_format=request["plateFormat"],
+                                              project_root=self.workspace)
+            return {"message": f"Opened the plate designer (PID {result.pid}). Log: {result.log_path}"}
+        if action == "conditions":
+            rows = normalize_condition_plan(request.get("conditionRows", []))
+            name = self.draft.experiment_name if self.draft else "condition_plan"
+            return {"conditionRows": rows, "conditionMarkdown": condition_plan_markdown(rows, title=name),
+                    "conditionCSV": condition_plan_csv(rows).decode("utf-8")}
         if action == "start":
             runs = [r for r in discover_runs(self.root) if r.path.resolve().parent == self.root]
             source = next((r for r in runs if r.name == request.get("source")), None)
             count = request["plateCount"]
-            if not 1 <= count <= 24:
-                raise ValueError("Enter a plate count from 1 through 24.")
+            if request["mode"] == "edit":
+                if source is None or not source.has_config:
+                    raise ValueError("Choose a saved run with a master configuration.")
+                return self.load_edit(source.path)
+            if not 1 <= count <= 8:
+                raise ValueError("Enter a plate count from 1 through 8.")
             proposal = propose_setup(mode=request["mode"], run_date=request["date"],
                                      family=request.get("family", ""), existing_runs=runs, source_run=source)
             result = initialize_setup(mode=request["mode"], edit_source=None, proposal=proposal,
                                       plate_format=request["plateFormat"], plate_count=count,
                                       default_plate_type=request["plateType"])
-            self.draft = result.draft
-            self.review = None
-            yaml_text = ""
+            yaml_text = result.config_text
             if source is not None and request["mode"] == "clone":
                 with TemporaryDirectory() as tmp:
-                    preview = build_plate_setup_preview(self.draft, preview_root=tmp)
+                    preview = build_plate_setup_preview(result.draft, preview_root=tmp)
                     yaml_text = (preview.workbook_path.parent / "master_config.yaml").read_text()
+            self.begin_draft(result.draft)
             return {**self.layout(), "conditionRows": result.condition_plan_rows, "yaml": yaml_text}
+        if action in {"open_config", "build_config", "review_config", "save_config"}:
+            return self.configure_saved_run(request)
 
         if self.draft is None:
             raise ValueError("Create a setup draft first.")
-        if action == "edit_wells":
-            targets = [(request["plate"], well) for well in request["wells"]]
-            self.draft = apply_well_values(self.draft, targets, request["values"])
-            self.review = None
-            return self.layout()
+        if action in {"select_wells", "edit_wells", "clear_wells", "plate_type", "copy", "paste",
+                      "add_plate", "remove_plate"}:
+            return self.update_layout(request)
+        if action == "rename_preview":
+            self.rename_preview = None
+            self.check_edit_original()
+            plan = plan_run_rename(self.draft.source_path, request["name"],
+                                   experiment_root=self.root, project_root=self.workspace)
+            token = uuid4().hex
+            self.rename_preview = (token, plan)
+            return {"token": token, "name": plan.destination.name,
+                    "changes": [str(change.path.relative_to(self.workspace)) for change in plan.changes],
+                    "families": plan.families}
+        if action == "rename":
+            if not self.rename_preview or request["token"] != self.rename_preview[0]:
+                raise ValueError("Review the proposed rename first.")
+            _, plan = self.rename_preview
+            self.rename_preview = None
+            renamed = rename_run(plan, confirmed_name=request.get("overwriteName", ""),
+                                 confirmed=request.get("confirmed", False), project_root=self.workspace)
+            return {**self.load_edit(renamed.run_path), "renamed": renamed.run_path.name,
+                    "message": f"Renamed {renamed.previous_name}. Backup: {renamed.backup_path}"}
         if action == "build_yaml":
-            modules = {m.key: m for m in discover_config_modules(self.workspace / "functions")}
-            chosen = request["modules"]
-            preview = build_master_config_preview(
-                self.root / self.draft.experiment_name, data_import=modules[chosen["data_import"]],
-                df_transform=modules[chosen["df_transform"]], plotting=modules[chosen["plotting"]],
-                data_analysis=[modules[key] for key in request.get("analysis", [])],
-                plate_format=self.draft.plate_format,
-            )
+            preview = self.build_yaml(self.root / self.draft.experiment_name, request, self.draft.plate_format)
             self.check_config(preview)
             self.review = None
             return {"yaml": preview.yaml_text}
-        if action == "preview":
-            self.review = None
+        if action in {"validate_yaml", "preview"}:
+            if action == "preview":
+                self.review = None
             yaml_text = request["yaml"]
             config = parse_master_config_draft(yaml_text,
                 expected_data_file=f"{self.draft.experiment_name}.xlsx")
             self.check_config(config)
+            if action == "validate_yaml":
+                return {"message": "The master configuration is valid."}
             with TemporaryDirectory() as tmp:
                 preview = build_plate_setup_preview(self.draft, preview_root=tmp)
                 sheets = [{"name": sheet.name, "rows": [
                     [str(value) if value is not None else "" for value in row.values()]
-                    for row in sheet.rows]} for sheet in preview.sheets]
+                    for row in sheet.rows], "fills": [list(row.values()) for row in sheet.fills]}
+                    for sheet in preview.sheets]
             token = uuid4().hex
-            self.review = (token, self.draft.fingerprint, yaml_text, request.get("conditionRows", []))
+            self.review = (token, preview, config, yaml_text, request.get("conditionRows", []))
             return {"token": token, "sheets": sheets}
         if action == "save":
-            if not self.review or (request["token"], self.draft.fingerprint) != self.review[:2]:
+            if not self.review or request["token"] != self.review[0]:
                 raise ValueError("Review a current workbook preview before saving.")
-            _, _, yaml_text, rows = self.review
+            _, preview, config, yaml_text, rows = self.review
+            is_edit = self.draft.mode == "edit"
+            if is_edit:
+                self.check_edit_original()
+            spec = prepare_setup_save(
+                draft=self.draft, workbook_preview=preview, confirmed=request.get("confirmed", False),
+                overwrite_name=request.get("overwriteName", ""), edit_config_draft=config,
+                edit_config_text=yaml_text, new_config_draft=config, new_config_text=yaml_text,
+            )
             saved = save_integrated_setup(self.draft, experiment_root=self.root,
-                                           master_config_text=yaml_text, condition_plan_rows=rows)
+                                           master_config_text=spec.master_config_text or yaml_text,
+                                           condition_plan_rows=rows, overwrite_existing=spec.overwrite_existing)
             self.review = None
+            self.rename_preview = None
+            if is_edit:
+                self.original = self.saved_setup_signature(saved.run_path)
             return {"saved": str(saved.run_path)}
         raise ValueError(f"Unknown setup action: {action}")
+
+    def build_yaml(self, path, request, plate_format=None):
+        modules = {m.key: m for m in discover_config_modules(self.workspace / "functions")}
+        chosen = request["modules"]
+        return build_master_config_preview(
+            path, data_import=modules[chosen["data_import"]],
+            df_transform=modules[chosen["df_transform"]], plotting=modules[chosen["plotting"]],
+            data_analysis=[modules[key] for key in request.get("analysis", [])],
+            plate_format=plate_format,
+        )
+
+    def configure_saved_run(self, request):
+        action = request["action"]
+        name = request["source"]
+        path = self.root / name
+        if name != path.name or name.startswith(".") or path.is_symlink() or not path.is_dir():
+            raise ValueError("Select a saved experiment before writing its master configuration.")
+        config_path = path / "master_config.yaml"
+        current = config_path.read_text(encoding="utf-8") if config_path.is_file() else None
+        if action in {"open_config", "build_config"}:
+            self.standalone_config = (path, current, None, None)
+            if action == "build_config":
+                preview = self.build_yaml(path, request)
+                self.check_config(preview)
+                return {"yaml": preview.yaml_text}
+            return {"yaml": current}
+        if self.standalone_config is None or self.standalone_config[:2] != (path, current):
+            raise ValueError("The master configuration changed on disk. Reload it before continuing.")
+        _, _, token, preview = self.standalone_config
+        if action == "review_config":
+            self.standalone_config = (path, current, None, None)
+            preview = parse_master_config_draft(request["yaml"], expected_data_file=f"{name}.xlsx")
+            self.check_config(preview)
+            token = uuid4().hex
+            self.standalone_config = (path, current, token, preview)
+            return {"token": token, "message": "The master configuration is valid."}
+        if not token or request.get("token") != token or not request.get("confirmed"):
+            raise ValueError("Review and confirm the master configuration before writing.")
+        result = write_master_config(path, preview, experiment_root=self.root)
+        self.standalone_config = (path, preview.yaml_text, None, None)
+        message = f"Saved {result.config_path}." if result.changed else "The master configuration was unchanged."
+        if result.backup_path:
+            message += f" Backup: {result.backup_path}"
+        return {"message": message}
 
     @staticmethod
     def check_config(preview):
@@ -102,9 +213,78 @@ class SetupSession:
             raise ValueError("\n".join(f"{issue.path}: {issue.message}" for issue in preview.issues
                                        if issue.severity == "error"))
 
+    def begin_draft(self, draft, original=None):
+        self.draft = draft
+        self.review = self.clipboard = self.rename_preview = None
+        self.original = original
+
+    def load_edit(self, path):
+        original = self.saved_setup_signature(path)
+        result = initialize_setup(mode="edit", edit_source=str(path), proposal=None,
+                                  plate_format=96, plate_count=1, default_plate_type="Exposure",
+                                  experiment_root=self.root)
+        if original != self.saved_setup_signature(path):
+            raise ValueError("The saved setup changed during loading. Load the run again.")
+        self.begin_draft(result.draft, original)
+        return {**self.layout(), "conditionRows": result.condition_plan_rows, "yaml": result.config_text}
+
+    @staticmethod
+    def saved_setup_signature(path):
+        return tuple(sha256((path / name).read_bytes()).digest() if (path / name).is_file() else None
+                     for name in (*SETUP_FILES, f"{path.name}.md"))
+
+    def check_edit_original(self):
+        if self.draft.mode != "edit":
+            raise ValueError("Load a saved run for editing first.")
+        if self.original != self.saved_setup_signature(self.draft.source_path):
+            raise ValueError("The saved setup or record changed. Reload the run before continuing.")
+
+    def update_layout(self, request):
+        action = request["action"]
+        plate = request.get("plate", 1)
+        wells = tuple(request.get("wells", ()))
+        selection = prepare_well_editor_selection(self.draft, wells, plate=plate)
+        if action == "select_wells":
+            return {"wellValues": self.display_values(selection.values)}
+        if action in {"copy", "paste"}:
+            result = perform_clipboard_action(self.draft, action=action, selected_wells=wells,
+                                              plate=plate, clipboard=self.clipboard)
+            if action == "copy":
+                self.clipboard = result.clipboard
+                return {"message": result.message}
+            updated, message = result.draft, result.message
+        elif action in {"add_plate", "remove_plate"}:
+            if action == "add_plate":
+                if self.draft.num_plates >= 8:
+                    raise ValueError("A layout supports up to eight plates.")
+                resize = add_setup_plate(self.draft, plate_type=request["plateType"])
+            else:
+                resize = remove_selected_setup_plate(self.draft, plate=plate)
+            updated, plate, message = resize.draft, resize.selected_plate, resize.message
+            wells = ()
+        else:
+            if action == "plate_type":
+                change = ChangePlateTypeAction(plate, request["plateType"], selection.targets)
+            elif action == "clear_wells":
+                change = ClearWellValuesAction(plate, selection.targets)
+            else:
+                values = request.get("values", {})
+                change = ApplyWellValuesAction(plate, selection.targets, request.get("preset", "custom"),
+                                               tuple(values), values)
+            result = perform_layout_action(self.draft, change)
+            updated, message = result.draft, result.message
+        self.draft = updated
+        self.review = self.rename_preview = None
+        values = prepare_well_editor_selection(self.draft, wells, plate=plate).values
+        return {**self.layout(), "selectedPlate": plate, "wellValues": self.display_values(values), "message": message}
+
+    @staticmethod
+    def display_values(values):
+        return {key: str(value) if value is not None else "" for key, value in values.items()}
+
     def layout(self):
         draft = self.draft
-        return {"name": draft.experiment_name, "plates": [
+        return {"name": draft.experiment_name, "mode": draft.mode, "plates": [
             {"number": number, "kind": kind, "cells": plate_widget_cells(draft, number)}
             for number, kind in enumerate(draft.plate_types, 1)
         ]}

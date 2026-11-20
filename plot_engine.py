@@ -9,12 +9,15 @@ from uuid import uuid4
 WORKSPACE = Path.cwd().resolve()
 sys.path.insert(0, str(WORKSPACE))
 
-from functions.main_hub.controller import discover_runs
+from functions.experiment_records.study_records import StudyRecordError, load_family_study, source_from_dossier
+from functions.main_hub.controller import build_selective_pipeline_plan, describe_run, discover_runs
 from functions.main_hub.condition_batch import batch_appearance_update
 from functions.main_hub.condition_presets import condition_presets
 from functions.main_hub.plot_edit_changes import LABELS, SECTION_FIELDS
 from functions.main_hub.family_browser import discover_family_dossiers
+from functions.main_hub.lifecycle import describe_experiment_lifecycle
 from functions.main_hub.plasmid_browser import discover_plasmid_maps
+from functions.main_hub.search import build_workspace_search_index, search_workspace
 from functions.main_hub.synthesis_browser import discover_family_synthesis_snapshots
 from functions.plotting.legend_labels import legend_field_options
 from functions.plotting.plot_labels import X_LABEL_FIELDS
@@ -58,11 +61,25 @@ class Session:
         if action == "process":
             return self.processing.handle(request["processing"])
         if action == "runs":
-            self.runs = {
-                run.name: run for run in discover_runs(WORKSPACE / "experiment_data")
-                if (run.has_config or run.has_results) and run.path.resolve().parent == WORKSPACE / "experiment_data"
-            }
+            root = (WORKSPACE / "experiment_data").resolve()
+            self.runs = {run.name: run for run in discover_runs(root) if run.path.parent == root}
             return list(self.runs)
+        if action == "lifecycle":
+            selected = self.runs.get(request.get("run"))
+            run = describe_run(selected.path) if selected and selected.path.is_dir() and not selected.path.is_symlink() else None
+            plan = build_selective_pipeline_plan(run, use_recommendation=True) if run and run.has_config else None
+            lifecycle = describe_experiment_lifecycle(run, plan)
+            return {"status": run.status if run else "", "hasConfig": bool(run and run.has_config),
+                    "summary": f"{run.run_date or 'Undated'} · {len(run.raw_files)} raw workbook(s)" if run else "",
+                    "steps": [vars(step) for step in lifecycle.steps], "nextAction": lifecycle.next_action,
+                    "resultsAvailable": lifecycle.results_available}
+        if action == "workspace_search":
+            dossiers = discover_family_dossiers(WORKSPACE / "docs/experiments/families")
+            studies = self.family_studies(dossiers)
+            index = build_workspace_search_index(self.runs.values(), dossiers, studies)
+            return [{"id": hit.key, "kind": hit.kind, "target": hit.target_id,
+                     "title": hit.title, "detail": hit.detail}
+                    for hit in search_workspace(index, request.get("query", ""), limit=20)]
         if action == "plasmids":
             return [{"id": str(item.path), "title": item.identifier, "group": item.category,
                      "detail": item.name, "search": item.search_text, "path": str(item.path),
@@ -70,12 +87,13 @@ class Session:
                     for item in discover_plasmid_maps()]
         if action == "studies":
             docs = WORKSPACE / "docs/experiments"
+            dossiers = discover_family_dossiers(docs / "families")
             families = [
                 {"id": "dossier:" + item.family_id, "title": f"{item.family_index} · {item.title}",
                  "group": "Family dossiers", "path": str(item.path), "body": item.body,
                  "detail": f"{len(item.run_ids)} runs · {item.conclusion_count} conclusions",
                  "runs": item.run_ids}
-                for item in discover_family_dossiers(docs / "families")
+                for item in dossiers
             ]
             snapshots = [
                 {"id": "synthesis:" + item.key, "title": f"{item.scope_id} · {item.version}",
@@ -83,10 +101,16 @@ class Session:
                  "detail": f"{len(item.run_ids)} runs · {item.generated_at}", "runs": item.run_ids}
                 for item in discover_family_synthesis_snapshots(docs / "syntheses")
             ]
-            return families + snapshots
+            studies = [{"id": "study:" + item.source.family_id, "title": item.source.title,
+                        "group": "Family studies", "path": str(item.path), "body": item.text,
+                        "detail": "Current source" if item.source_is_current else "Stale source",
+                        "runs": item.source.run_ids} for item in self.family_studies(dossiers)]
+            return families + snapshots + studies
         run = self.runs[request["run"]]
+        if not run.path.is_dir() or run.path.is_symlink():
+            raise ValueError("This run moved. Refresh the experiment list.")
         if action == "results":
-            return self.results.handle(run, request["results"])
+            return self.results.handle(describe_run(run.path), request["results"])
         if action == "plots":
             return [{"id": plot.id, "label": plot.label} for plot in list_editable_plot_recipes(run)]
 
@@ -144,6 +168,20 @@ class Session:
             "override": master_visual_override_json(plot, preview.overrides),
             "warnings": warnings,
         }
+
+    @staticmethod
+    def family_studies(dossiers):
+        studies = []
+        for dossier in dossiers:
+            try:
+                source = source_from_dossier(family_id=dossier.family_id, title=dossier.title,
+                                             dossier_path=dossier.path, run_ids=dossier.run_ids)
+                study = load_family_study(source, directory=WORKSPACE / "docs/experiments/studies")
+            except StudyRecordError:
+                continue
+            if study is not None:
+                studies.append(study)
+        return studies
 
 
 if __name__ == "__main__":

@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SetupRequest: Encodable {
     let action: String
@@ -17,6 +19,10 @@ struct SetupRequest: Encodable {
     var yaml: String? = nil
     var conditionRows: [[String: String]]? = nil
     var token: String? = nil
+    var name: String? = nil
+    var confirmed: Bool? = nil
+    var overwriteName: String? = nil
+    var preset: String? = nil
 }
 
 struct SetupReply: Decodable {
@@ -24,6 +30,7 @@ struct SetupReply: Decodable {
         let id: String
         let label: String
         let stage: String
+        let description: String
     }
     struct Plate: Decodable, Identifiable {
         struct Cell: Decodable, Identifiable {
@@ -41,10 +48,27 @@ struct SetupReply: Decodable {
     struct Sheet: Decodable, Identifiable {
         let name: String
         let rows: [[String]]
+        let fills: [[String?]]?
         var id: String { name }
+
+        func fill(row: Int, column: Int) -> String? {
+            guard let fills, fills.indices.contains(row), fills[row].indices.contains(column) else { return nil }
+            return fills[row][column]
+        }
     }
     var sources: [String]?
+    var editSources: [String]?
+    var mode: String?
+    var message: String?
+    var selectedPlate: Int?
+    var wellValues: [String: String]?
+    var renamed: String?
+    var changes: [String]?
+    var families: [String]?
+    var conditionMarkdown: String?
+    var conditionCSV: String?
     var modules: [Module]?
+    var defaultModules: [String: String]?
     var layoutFields: [String]?
     var conditionColumns: [String]?
     var plates: [Plate]?
@@ -58,7 +82,11 @@ struct SetupReply: Decodable {
 
 struct SetupWorkspace: View {
     let workspace: URL?
+    let selectedRun: String
+    let revision: Int
     let send: (SetupRequest) async throws -> SetupReply
+    let onSaved: (String) -> Void
+    let onRenamed: (String) -> Void
     @State private var catalog = SetupReply()
     @State private var draft = SetupReply()
     @State private var stage = "Start"
@@ -82,6 +110,29 @@ struct SetupWorkspace: View {
     @State private var confirm = false
     @State private var busy = false
     @State private var status = ""
+    @State private var overwriteName = ""
+    @State private var renameName = ""
+    @State private var renameConfirmed = false
+    @State private var renameReview = SetupReply()
+    @State private var renameConfirmation = false
+    @State private var removeConfirmation = false
+    @State private var originalYAML = ""
+    @State private var originalRows: [[String: String]] = []
+    @State private var layoutModified = false
+    @State private var savedRows: [[String: String]] = []
+    @State private var clipboardReady = false
+    @State private var newPlateType = "Exposure"
+    @State private var preset = "custom"
+    @State private var legacyName = ""
+    @State private var legacyFormat = 96
+
+    private struct CatalogKey: Equatable {
+        let workspace: URL?
+        let revision: Int
+    }
+
+    private var editMode: Bool { draft.mode == "edit" }
+    private var editIsDirty: Bool { layoutModified || originalYAML != yaml || originalRows != rows }
 
     private static func today() -> String {
         let formatter = DateFormatter()
@@ -148,19 +199,44 @@ struct SetupWorkspace: View {
             draft = SetupReply()
             stage = "Start"
             preview = SetupReply()
+            source = ""
+            mode = "new"
+        }
+        .task(id: CatalogKey(workspace: workspace, revision: revision)) {
             guard workspace != nil else { catalog = SetupReply(); return }
-            await perform { catalog = try await send(SetupRequest(action: "catalog")) }
+            do {
+                let refreshed = try await send(SetupRequest(action: "catalog"))
+                if !Task.isCancelled {
+                    catalog = refreshed
+                    if modules.isEmpty { modules = refreshed.defaultModules ?? [:] }
+                }
+            } catch {
+                if !Task.isCancelled { status = error.localizedDescription }
+            }
         }
         .onChange(of: yaml) { _, _ in preview = SetupReply() }
         .onChange(of: rows) { _, _ in preview = SetupReply() }
+        .confirmationDialog("Remove the selected plate?", isPresented: $removeConfirmation) {
+            Button("Remove Plate", role: .destructive) { layoutAction("remove_plate") }
+        }
+        .alert("Rename this saved run?", isPresented: $renameConfirmation) {
+            Button("Rename") { commitRename() }
+            Button("Cancel", role: .cancel) {}
+        }
         .confirmationDialog("Save this experiment setup?", isPresented: $confirm) {
             Button("Save Experiment Setup") {
                 Task {
                     await perform {
-                        let result = try await send(SetupRequest(action: "save", token: preview.token))
+                        let result = try await send(SetupRequest(action: "save", token: preview.token,
+                                                                confirmed: true, overwriteName: overwriteName))
                         status = "Saved \(result.saved ?? "")"
                         preview = SetupReply()
-                        catalog = try await send(SetupRequest(action: "catalog"))
+                        originalRows = rows
+                        originalYAML = yaml
+                        layoutModified = false
+                        if let path = result.saved {
+                            onSaved(URL(fileURLWithPath: path).lastPathComponent)
+                        }
                     }
                 }
             }
@@ -169,51 +245,156 @@ struct SetupWorkspace: View {
 
     private var start: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Mode", selection: $mode) { Text("New run").tag("new"); Text("Clone run").tag("clone") }
-            TextField("Run date (YYMMDD)", text: $date)
-            TextField(mode == "clone" ? "Family (optional)" : "Family", text: $family)
-            if mode == "clone" {
-                Picker("Source", selection: $source) {
-                    Text("Choose a source").tag("")
-                    ForEach(catalog.sources ?? [], id: \.self) { Text($0).tag($0) }
-                }
-            } else {
-                Picker("Plate format", selection: $format) {
-                    ForEach([6, 12, 24, 48, 96], id: \.self) { Text(String($0)).tag($0) }
-                }
-                Stepper("Plates: \(plateCount)", value: $plateCount, in: 1...24)
-                Picker("Plate type", selection: $plateType) {
-                    Text("Exposure").tag("Exposure"); Text("Readout").tag("Readout")
-                }
+            Picker("Mode", selection: $mode) {
+                Text("Start a new family").tag("new")
+                Text("Clone an existing run").tag("clone")
+                Text("Edit a current run").tag("edit")
+            }.onChange(of: mode) { _, _ in source = "" }
+            if mode != "edit" {
+                TextField("Run date (YYMMDD)", text: $date)
+                TextField(mode == "clone" ? "Family (optional)" : "Family", text: $family)
             }
-            Button("Create Setup Draft") {
-                Task {
-                    await perform {
-                        draft = try await send(SetupRequest(action: "start", mode: mode, date: date, family: family,
-                                                           source: source, plateFormat: format, plateCount: plateCount,
-                                                           plateType: plateType))
-                        plate = 1
-                        selection = []
-                        rows = draft.conditionRows ?? []
-                        yaml = draft.yaml ?? ""
-                        preview = SetupReply()
-                        stage = "Conditions"
+            if mode != "new" {
+                Picker("Source", selection: $source) {
+                    Text("Choose a run").tag("")
+                    ForEach((mode == "edit" ? catalog.editSources : catalog.sources) ?? [], id: \.self) {
+                        Text($0).tag($0)
                     }
                 }
-            }.buttonStyle(.borderedProminent).disabled(mode == "clone" && source.isEmpty)
+            } else {
+                plateFormatPicker(selection: $format)
+                Stepper("Plates: \(plateCount)", value: $plateCount, in: 1...8)
+                plateTypePicker("Plate type", selection: $plateType)
+            }
+            Button(mode == "edit" ? "Load Saved Run" : "Create Setup Draft") {
+                Task {
+                    await perform {
+                        let loaded = try await send(SetupRequest(action: "start", mode: mode, date: date, family: family,
+                                                                 source: source, plateFormat: format, plateCount: plateCount,
+                                                                 plateType: plateType))
+                        loadDraft(loaded)
+                        if mode != "edit" { stage = "Conditions" }
+                    }
+                }
+            }.buttonStyle(.borderedProminent).disabled(mode != "new" && source.isEmpty)
+            if editMode { renameTools }
+            if draft.mode != "new" && !selectedRun.isEmpty {
+                DisclosureGroup("Build master_config.yaml for the selected run") {
+                    SavedConfiguration(run: selectedRun, catalog: catalog.modules ?? [],
+                                       defaultModules: catalog.defaultModules ?? [:], send: send,
+                                       onSaved: { onRenamed(selectedRun) })
+                        .id(selectedRun)
+                        .padding(.top, 8)
+                }
+            }
+            DisclosureGroup("Additional tools") {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Experiment name", text: $legacyName)
+                    plateFormatPicker(selection: $legacyFormat)
+                    Button("Launch Legacy Plate Designer") {
+                        Task {
+                            await perform {
+                                let result = try await send(SetupRequest(action: "legacy", family: legacyName,
+                                                                         plateFormat: legacyFormat))
+                                status = result.message ?? ""
+                            }
+                        }
+                    }.disabled(legacyName.isEmpty)
+                }.padding(.top, 8)
+            }
         }.textFieldStyle(.roundedBorder)
     }
 
+    private func loadDraft(_ loaded: SetupReply) {
+        draft = loaded
+        plate = 1
+        selection = []
+        fields = [:]
+        checked = []
+        rows = loaded.conditionRows ?? []
+        savedRows = rows
+        yaml = loaded.yaml ?? ""
+        originalRows = rows
+        originalYAML = yaml
+        clipboardReady = false
+        layoutModified = false
+        preview = SetupReply()
+        overwriteName = ""
+        renameName = ""
+        renameReview = SetupReply()
+        renameConfirmed = false
+    }
+
+    private var renameTools: some View {
+        GroupBox("Rename saved run") {
+            VStack(alignment: .leading, spacing: 9) {
+                if editIsDirty { Text("Save the current layout and YAML edits before renaming.").foregroundStyle(.secondary) }
+                TextField("New name (YYMMDD_family_rN)", text: $renameName)
+                    .onChange(of: renameName) { _, _ in renameReview = SetupReply(); renameConfirmed = false }
+                Button("Review Rename") {
+                    Task {
+                        await perform {
+                            renameReview = SetupReply()
+                            renameReview = try await send(SetupRequest(action: "rename_preview", name: renameName))
+                        }
+                    }
+                }.disabled(editIsDirty || renameName.isEmpty)
+                if let newName = renameReview.name {
+                    Text("\(draft.name ?? "") → \(newName)").font(.headline)
+                    DisclosureGroup("Metadata changes") {
+                        ForEach(renameReview.changes ?? [], id: \.self) { Text($0).textSelection(.enabled) }
+                        if let families = renameReview.families, !families.isEmpty {
+                            Text("Family dossiers: " + families.joined(separator: ", "))
+                        }
+                    }
+                    TextField("Type the current run name", text: $overwriteName)
+                    Toggle("I reviewed the rename", isOn: $renameConfirmed)
+                    Button("Rename Saved Run…") { renameConfirmation = true }
+                        .disabled(editIsDirty || !renameConfirmed || overwriteName != draft.name)
+                }
+            }.padding(6)
+        }
+    }
+
+    private func commitRename() {
+        Task {
+            await perform {
+                let renamed = try await send(SetupRequest(action: "rename", token: renameReview.token,
+                                                          confirmed: renameConfirmed, overwriteName: overwriteName))
+                loadDraft(renamed)
+                status = renamed.message ?? ""
+                if let name = renamed.renamed {
+                    source = name
+                    onRenamed(name)
+                }
+            }
+        }
+    }
+
+    private func plateFormatPicker(selection: Binding<Int>) -> some View {
+        Picker("Plate format", selection: selection) {
+            ForEach([6, 12, 24, 48, 96], id: \.self) { Text(String($0)).tag($0) }
+        }
+    }
+
+    private func plateTypePicker(_ title: String, selection: Binding<String>) -> some View {
+        Picker(title, selection: selection) {
+            Text("Exposure").tag("Exposure")
+            Text("Readout").tag("Readout")
+        }
+    }
+
     private func conditionTable(editable: Bool) -> some View {
-        VStack(alignment: .leading) {
+        let displayed = editable ? rows : savedRows
+        return VStack(alignment: .leading) {
             Text("Condition plan").font(.headline)
             ScrollView(.horizontal) {
                 Grid(alignment: .leading) {
                     GridRow {
                         ForEach(catalog.conditionColumns ?? [], id: \.self) { Text($0).font(.caption.bold()).frame(width: 130, alignment: .leading) }
                     }
-                    ForEach(rows.indices, id: \.self) { index in
-                        if editable || rows[index].values.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    ForEach(displayed.indices, id: \.self) { index in
+                        if editable || displayed[index].values.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
                             GridRow {
                                 ForEach(catalog.conditionColumns ?? [], id: \.self) { key in
                                     if editable {
@@ -221,7 +402,7 @@ struct SetupWorkspace: View {
                                                                     set: { rows[index][key] = $0 }))
                                             .textFieldStyle(.roundedBorder).frame(width: 130)
                                     } else {
-                                        Text(rows[index][key] ?? "").frame(width: 130, alignment: .leading)
+                                        Text(displayed[index][key] ?? "").frame(width: 130, alignment: .leading)
                                     }
                                 }
                             }
@@ -229,62 +410,152 @@ struct SetupWorkspace: View {
                     }
                 }
             }
-            if editable { Button("Add Condition Row") { rows.append([:]) } }
+            if editable {
+                HStack {
+                    Button("Add Condition Row") { rows.append([:]) }
+                    Button("Save Condition Plan") { saveConditions() }
+                    Button("Export Markdown…") { saveConditions(export: .plainText) }
+                    Button("Export CSV…") { saveConditions(export: .commaSeparatedText) }
+                }
+            }
+        }
+    }
+
+    private func saveConditions(export: UTType? = nil) {
+        Task {
+            await perform {
+                let result = try await send(SetupRequest(action: "conditions", conditionRows: rows))
+                if let export {
+                    let csv = export == .commaSeparatedText
+                    let panel = NSSavePanel()
+                    panel.allowedContentTypes = [csv ? .commaSeparatedText : (UTType(filenameExtension: "md") ?? .plainText)]
+                    panel.nameFieldStringValue = (draft.name ?? "condition-plan") + "-conditions." + (csv ? "csv" : "md")
+                    if panel.runModal() == .OK, let url = panel.url {
+                        try (csv ? result.conditionCSV : result.conditionMarkdown)?.write(to: url, atomically: true, encoding: .utf8)
+                    }
+                } else {
+                    savedRows = result.conditionRows ?? []
+                    status = "Condition plan is ready to reference in Plate layout."
+                }
+            }
         }
     }
 
     private var plateView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if rows.contains(where: { $0.values.contains(where: { !$0.isEmpty }) }) {
+            if savedRows.contains(where: { $0.values.contains(where: { !$0.isEmpty }) }) {
                 conditionTable(editable: false)
             }
-            Picker("Plate", selection: $plate) {
-                ForEach(draft.plates ?? []) { item in Text("Plate \(item.number) · \(item.kind)").tag(item.number) }
-            }.onChange(of: plate) { _, _ in selection = [] }
+            HStack {
+                Picker("Plate", selection: $plate) {
+                    ForEach(draft.plates ?? []) { item in Text("Plate \(item.number) · \(item.kind)").tag(item.number) }
+                }.onChange(of: plate) { _, _ in selection = []; fields = [:] }
+                if let current = draft.plates?.first(where: { $0.number == plate }) {
+                    plateTypePicker("Type", selection: Binding(get: { current.kind }, set: { layoutAction("plate_type", type: $0) }))
+                }
+            }
+            DisclosureGroup("Manage plates") {
+                HStack {
+                    plateTypePicker("New plate type", selection: $newPlateType)
+                    Button("Add Plate") { layoutAction("add_plate", type: newPlateType) }
+                        .disabled((draft.plates?.count ?? 0) >= 8)
+                    Button("Remove Selected Plate…") { removeConfirmation = true }
+                        .disabled((draft.plates?.count ?? 0) <= 1)
+                }.padding(.vertical, 6)
+            }
+            DisclosureGroup("How to select and copy wells") {
+                Text("Drag across a rectangle to select wells. Hold Command or Control to add a region. Use ⌘C and ⌘V while the plate is focused.")
+                    .foregroundStyle(.secondary).padding(.vertical, 6)
+            }
             if let current = draft.plates?.first(where: { $0.number == plate }), let last = current.cells.last,
                let columns = Int(last.well.drop(while: \.isLetter)), columns > 0 {
-                ScrollView(.horizontal) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(85)), count: columns)) {
-                        ForEach(current.cells) { cell in
-                            Button {
-                                if selection.contains(cell.well) { selection.remove(cell.well) }
-                                else { selection.insert(cell.well) }
-                            } label: {
-                                VStack {
-                                    Text(cell.well).font(.caption.bold())
-                                    if cell.text != cell.well { Text(cell.text).font(.caption2).lineLimit(3) }
-                                }.frame(width: 80, height: 54)
-                            }.buttonStyle(.borderedProminent)
-                                .tint(selection.contains(cell.well) ? .accentColor : .secondary)
-                                .help(cell.summary)
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ScrollView(.horizontal) {
+                            NativePlateGrid(cells: current.cells, columns: columns, selected: selection,
+                                            select: selectWells, copy: { layoutAction("copy") },
+                                            paste: { layoutAction("paste") }).id(plate)
                         }
-                    }
+                        HStack {
+                            Button("Select All Wells") { selectWells(Set(current.cells.map(\.well))) }
+                            Button("Clear Selection") { selectWells([]) }
+                            Text("\(selection.count) selected").foregroundStyle(.secondary)
+                        }
+                        HStack {
+                            Button("Copy Wells") { layoutAction("copy") }.disabled(selection.isEmpty)
+                            Button("Paste Wells") { layoutAction("paste") }.disabled(selection.isEmpty || !clipboardReady)
+                        }
+                    }.frame(minWidth: 235, maxWidth: .infinity)
+                    Divider()
+                    wellEditor.frame(width: 280, alignment: .leading)
                 }
-                HStack {
-                    Button("Select All Wells") { selection = Set(current.cells.map(\.well)) }
-                    Button("Clear Selection") { selection = [] }
-                    Text("\(selection.count) selected").foregroundStyle(.secondary)
-                }
+            }
+        }
+    }
+
+    private var wellEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Well Values").font(.headline)
+            HStack {
+                Button("Check All") { checked = Set(catalog.layoutFields ?? []) }
+                Button("Uncheck All") { checked = [] }
+            }
+            Picker("Preset", selection: $preset) {
+                Text("Custom").tag("custom")
+                Text("Standard blank").tag("blank")
             }
             ForEach(catalog.layoutFields ?? [], id: \.self) { field in
+                let label = field.replacingOccurrences(of: "_", with: " ").capitalized
                 HStack {
-                    Toggle(field.replacingOccurrences(of: "_", with: " "), isOn: Binding(
+                    Toggle("Apply " + label, isOn: Binding(
                         get: { checked.contains(field) }, set: { enabled in
                             if enabled { checked.insert(field) } else { checked.remove(field) }
-                        }))
-                    TextField(field, text: Binding(get: { fields[field] ?? "" }, set: { fields[field] = $0 }))
-                        .textFieldStyle(.roundedBorder).disabled(!checked.contains(field))
+                        })).labelsHidden().toggleStyle(.checkbox)
+                    TextField(label, text: Binding(get: { fields[field] ?? "" }, set: { fields[field] = $0 }), prompt: Text(label))
+                        .accessibilityLabel(label).textFieldStyle(.roundedBorder)
+                        .disabled(!checked.contains(field))
+                }
+            }.disabled(preset == "blank")
+            HStack {
+                Button("Apply to Wells") { layoutAction("edit_wells") }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(selection.isEmpty || (preset == "custom" && checked.isEmpty))
+                Button("Clear Wells") { layoutAction("clear_wells") }.disabled(selection.isEmpty)
+            }
+        }
+    }
+
+    private func selectWells(_ wells: Set<String>) {
+        selection = wells
+        let currentPlate = plate
+        Task {
+            do {
+                let result = try await send(SetupRequest(action: "select_wells", plate: currentPlate, wells: wells.sorted()))
+                if selection == wells, plate == currentPlate { fields = result.wellValues ?? [:] }
+            } catch {
+                status = error.localizedDescription
+            }
+        }
+    }
+
+    private func layoutAction(_ action: String, type: String? = nil) {
+        Task {
+            await perform {
+                let result = try await send(SetupRequest(action: action, plateType: type, plate: plate,
+                                                         wells: selection.sorted(), values: fieldsForWells, preset: preset))
+                status = result.message ?? ""
+                if action == "copy" {
+                    clipboardReady = true
+                } else {
+                    draft.plates = result.plates
+                    if let next = result.selectedPlate { plate = next }
+                    if action == "add_plate" || action == "remove_plate" { selection = [] }
+                    fields = result.wellValues ?? [:]
+                    layoutModified = true
+                    preview = SetupReply()
+                    renameReview = SetupReply()
                 }
             }
-            Button("Apply to Wells") {
-                Task {
-                    await perform {
-                        draft = try await send(SetupRequest(action: "edit_wells", plate: plate,
-                                                           wells: selection.sorted(), values: fieldsForWells))
-                        preview = SetupReply()
-                    }
-                }
-            }.disabled(selection.isEmpty || checked.isEmpty)
         }
     }
 
@@ -294,41 +565,38 @@ struct SetupWorkspace: View {
 
     private var configuration: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(["data_import", "df_transform", "plotting"], id: \.self) { key in
-                Picker(key.replacingOccurrences(of: "_", with: " "), selection: Binding(
-                    get: { modules[key] ?? "" }, set: { modules[key] = $0 })) {
-                    Text("Choose a module").tag("")
-                    ForEach((catalog.modules ?? []).filter { $0.stage == key }) { Text($0.label).tag($0.id) }
-                }
-            }
-            HStack {
-                Picker("Analysis step", selection: $nextAnalysis) {
-                    Text("Optional").tag("")
-                    ForEach((catalog.modules ?? []).filter { $0.stage == "data_analysis" }) { Text($0.label).tag($0.id) }
-                }
-                Button("Add") { analysis.append(nextAnalysis) }.disabled(nextAnalysis.isEmpty)
-            }
-            ForEach(analysis.indices, id: \.self) { index in
-                HStack {
-                    Text("\(index + 1). " + ((catalog.modules ?? []).first { $0.id == analysis[index] }?.label ?? analysis[index]))
-                    Button("Remove") { analysis.remove(at: index) }
-                }
-            }
+            ConfigurationModules(catalog: catalog.modules ?? [], modules: $modules, analysis: $analysis,
+                                 nextAnalysis: $nextAnalysis)
             Button("Build YAML") {
                 Task {
                     await perform {
                         let result = try await send(SetupRequest(action: "build_yaml", modules: modules, analysis: analysis))
                         yaml = result.yaml ?? ""
+                        status = "Built and validated the master configuration."
                     }
                 }
             }.disabled(modules.values.filter { !$0.isEmpty }.count != 3)
             Text("master_config.yaml").font(.headline)
             TextEditor(text: $yaml).font(.system(.body, design: .monospaced)).frame(minHeight: 300)
+            Button("Validate YAML") {
+                Task {
+                    await perform {
+                        let result = try await send(SetupRequest(action: "validate_yaml", yaml: yaml))
+                        status = result.message ?? ""
+                    }
+                }
+            }.disabled(yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
     private var review: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Label(yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  ? "Build and validate a YAML configuration in Configuration."
+                  : "A YAML draft is ready for validation.",
+                  systemImage: yaml.isEmpty ? "circle" : "doc.text")
+            Label(preview.token == nil ? "Review a workbook preview before saving." : "Current workbook preview generated.",
+                  systemImage: preview.token == nil ? "circle" : "checkmark.circle.fill")
             Button("Generate Workbook Preview") {
                 Task {
                     await perform {
@@ -344,8 +612,12 @@ struct SetupWorkspace: View {
                             ForEach(sheet.rows.indices, id: \.self) { row in
                                 GridRow {
                                     ForEach(sheet.rows[row].indices, id: \.self) { col in
+                                        let fill = nativePlateColor(sheet.fill(row: row, column: col))
                                         Text(sheet.rows[row][col]).font(.caption)
                                             .frame(width: 110, alignment: .leading)
+                                            .padding(4)
+                                            .background(fill ?? .clear)
+                                            .foregroundStyle(fill == nil ? Color.primary : Color.black)
                                     }
                                 }
                             }
@@ -353,9 +625,149 @@ struct SetupWorkspace: View {
                     }
                 }
             }
+            if editMode {
+                TextField("Type \(draft.name ?? "the run name") to authorize overwrite", text: $overwriteName)
+                    .textFieldStyle(.roundedBorder)
+            }
             Button("Save Experiment Setup…") { confirm = true }
-                .buttonStyle(.borderedProminent).disabled(preview.token == nil)
+                .buttonStyle(.borderedProminent)
+                .disabled(preview.token == nil || (editMode && overwriteName != draft.name))
         }
+    }
+
+    @MainActor private func perform(_ work: () async throws -> Void) async {
+        guard !busy else { return }
+        busy = true
+        status = ""
+        defer { busy = false }
+        do { try await work() }
+        catch { status = error.localizedDescription }
+    }
+}
+
+private struct ConfigurationModules: View {
+    let catalog: [SetupReply.Module]
+    @Binding var modules: [String: String]
+    @Binding var analysis: [String]
+    @Binding var nextAnalysis: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(["data_import", "df_transform", "plotting"], id: \.self) { key in
+                Picker(key.replacingOccurrences(of: "_", with: " "), selection: Binding(
+                    get: { modules[key] ?? "" }, set: { modules[key] = $0 })) {
+                    Text("Choose a module").tag("")
+                    ForEach(catalog.filter { $0.stage == key }) { Text($0.label).tag($0.id) }
+                }
+            }
+            HStack {
+                Picker("Analysis step", selection: $nextAnalysis) {
+                    Text("Optional").tag("")
+                    ForEach(catalog.filter { $0.stage == "data_analysis" }) { Text($0.label).tag($0.id) }
+                }
+                Button("Add") { analysis.append(nextAnalysis) }.disabled(nextAnalysis.isEmpty)
+            }
+            ForEach(analysis.indices, id: \.self) { index in
+                HStack {
+                    Text("\(index + 1). " + (catalog.first { $0.id == analysis[index] }?.label ?? analysis[index]))
+                    Spacer()
+                    Button { analysis.swapAt(index, index - 1) } label: {
+                        Label("Move Up", systemImage: "arrow.up")
+                    }.labelStyle(.iconOnly).disabled(index == 0)
+                    Button { analysis.swapAt(index, index + 1) } label: {
+                        Label("Move Down", systemImage: "arrow.down")
+                    }.labelStyle(.iconOnly).disabled(index == analysis.count - 1)
+                    Button("Remove") { analysis.remove(at: index) }
+                }
+            }
+            let selected = catalog.filter { modules.values.contains($0.id) || analysis.contains($0.id) }
+            if !selected.isEmpty {
+                DisclosureGroup("Selected module details") {
+                    ForEach(selected) { module in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(module.label).font(.callout.bold())
+                            Text(module.description).foregroundStyle(.secondary)
+                        }.padding(.top, 5)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct SavedConfiguration: View {
+    let run: String
+    let catalog: [SetupReply.Module]
+    let defaultModules: [String: String]
+    let send: (SetupRequest) async throws -> SetupReply
+    let onSaved: () -> Void
+
+    @State private var modules: [String: String] = [:]
+    @State private var analysis: [String] = []
+    @State private var nextAnalysis = ""
+    @State private var yaml = ""
+    @State private var status = ""
+    @State private var token: String?
+    @State private var busy = false
+    @State private var confirm = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(run).font(.callout).foregroundStyle(.secondary)
+            ConfigurationModules(catalog: catalog, modules: $modules, analysis: $analysis, nextAnalysis: $nextAnalysis)
+            HStack {
+                Button("Reload Saved YAML") { load("open_config") }
+                Button("Build YAML") { load("build_config") }
+                    .disabled(modules.values.filter { !$0.isEmpty }.count != 3)
+            }
+            TextEditor(text: $yaml).font(.system(.body, design: .monospaced)).frame(minHeight: 230)
+            HStack {
+                Button("Validate YAML") {
+                    Task {
+                        await perform {
+                            token = nil
+                            let result = try await send(SetupRequest(action: "review_config", source: run, yaml: yaml))
+                            token = result.token
+                            status = result.message ?? ""
+                        }
+                    }
+                }.disabled(yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Write master_config.yaml…") { confirm = true }
+                    .buttonStyle(.borderedProminent).disabled(token == nil)
+            }
+            if !status.isEmpty { Text(status).textSelection(.enabled) }
+        }
+        .disabled(busy)
+        .task {
+            if modules.isEmpty { modules = defaultModules }
+            await perform { try await loadDraft("open_config") }
+        }
+        .onChange(of: yaml) { _, _ in token = nil }
+        .confirmationDialog("Write the validated configuration?", isPresented: $confirm) {
+            Button("Write master_config.yaml") {
+                Task {
+                    await perform {
+                        let result = try await send(SetupRequest(action: "save_config", source: run,
+                                                                 token: token, confirmed: true))
+                        status = result.message ?? ""
+                        token = nil
+                        onSaved()
+                    }
+                }
+            }
+        } message: {
+            Text("The previous configuration is kept as master_config.before-main-hub.yaml.")
+        }
+    }
+
+    private func load(_ action: String) {
+        Task { await perform { try await loadDraft(action) } }
+    }
+
+    private func loadDraft(_ action: String) async throws {
+        token = nil
+        let value = try await send(SetupRequest(action: action, source: run, modules: modules, analysis: analysis))
+        yaml = value.yaml ?? ""
     }
 
     @MainActor private func perform(_ work: () async throws -> Void) async {

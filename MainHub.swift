@@ -67,6 +67,7 @@ private struct Request: Encodable {
     var setup: SetupRequest? = nil
     var processing: ProcessingRequest? = nil
     var results: ResultsRequest? = nil
+    var query: String? = nil
 }
 
 private struct Reply<Value: Decodable>: Decodable {
@@ -185,7 +186,11 @@ private final class Editor: ObservableObject {
             engine = next
             workspace = url
             UserDefaults.standard.set(url.path, forKey: "MainHubWorkspace")
-            if runs.isEmpty { status = "No runs with results were found in this workspace." }
+            if runs.isEmpty { status = "No experiment runs were found in this workspace." }
+            if let first = runs.first {
+                run = first
+                plots = try await next.request(Request(action: "plots", run: first))
+            }
         }
     }
 
@@ -213,6 +218,33 @@ private final class Editor: ObservableObject {
     func catalog(_ action: String) async throws -> [CatalogItem] {
         guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
         return try await engine.request(Request(action: action))
+    }
+
+    func lifecycle() async throws -> WorkspaceLifecycle {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: "lifecycle", run: run))
+    }
+
+    func search(_ query: String) async throws -> [WorkspaceMatch] {
+        guard let engine else { return [] }
+        return try await engine.request(Request(action: "workspace_search", query: query))
+    }
+
+    func refreshRuns(selecting name: String? = nil) async {
+        await perform {
+            guard let engine else { return }
+            runs = try await engine.request(Request(action: "runs"))
+            let selection = name ?? run
+            let next = runs.contains(selection) ? selection : (runs.first ?? "")
+            if next != run {
+                clearPlot()
+                run = next
+                plots = []
+            }
+            guard !run.isEmpty else { return }
+            plots = try await engine.request(Request(action: "plots", run: run))
+            if !plot.isEmpty && !plots.contains(where: { $0.id == plot }) { clearPlot() }
+        }
     }
 
     func chooseRun(_ id: String) async {
@@ -642,11 +674,11 @@ private struct PlotWindow: View {
 
     var body: some View {
         HSplitView {
-            canvas
-                .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
             if showInspector {
                 inspector.frame(minWidth: 280, idealWidth: 340, maxWidth: 440)
             }
+            canvas
+                .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
         }
         .confirmationDialog("Save a new plot iteration?", isPresented: $confirmSave) {
             Button("Save Iteration") { Task { await editor.save() } }
@@ -667,10 +699,10 @@ private struct PlotWindow: View {
                 Button {
                     showInspector.toggle()
                 } label: {
-                    Label(showInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
+                    Label(showInspector ? "Hide Plot Settings" : "Show Plot Settings", systemImage: "sidebar.left")
                 }
                 .labelStyle(.iconOnly)
-                .help(showInspector ? "Hide Inspector" : "Show Inspector")
+                .help(showInspector ? "Hide Plot Settings" : "Show Plot Settings")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 13)
@@ -680,7 +712,7 @@ private struct PlotWindow: View {
                 ContentUnavailableView(
                     "Select a plot",
                     systemImage: "chart.xyaxis.line",
-                    description: Text("Choose a run and plot in the inspector.")
+                    description: Text("Choose an experiment above, then select a plot under Plot settings.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -706,7 +738,7 @@ private struct PlotWindow: View {
 
     private var inspector: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HubPaneHeader("Inspector", icon: "slider.horizontal.3")
+            HubPaneHeader("Plot settings", icon: "slider.horizontal.3")
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -739,12 +771,6 @@ private struct PlotWindow: View {
 
     private var plotSelection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Run", selection: Binding(get: { editor.run }, set: { id in
-                Task { await editor.chooseRun(id) }
-            })) {
-                Text("Choose a run").tag("")
-                ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
-            }.disabled(editor.runs.isEmpty)
             Picker("Plot", selection: Binding(get: { editor.plot }, set: { id in
                 Task { await editor.choosePlot(id) }
             })) {
@@ -763,86 +789,301 @@ private struct PlotWindow: View {
     }
 }
 
-private enum WorkspaceDestination: String, Hashable {
-    case setup, processing, results, plots, studies, plasmids
+private struct WorkspaceMatch: Decodable, Identifiable {
+    let id: String
+    let kind: String
+    let target: String
+    let title: String
+    let detail: String
+}
 
-    var title: String {
-        switch self {
-        case .setup: "Run Setup"
-        case .processing: "Processing"
-        case .results: "Run Results"
-        case .plots: "Plot Editor"
-        case .studies: "Study Library"
-        case .plasmids: "Plasmid Library"
+private struct WorkspaceLifecycle: Decodable {
+    struct Step: Decodable, Identifiable {
+        let key: String
+        let label: String
+        let state: String
+        let detail: String
+        var id: String { key }
+
+        var indicator: String {
+            switch state {
+            case "complete": "checkmark.circle.fill"
+            case "current": "arrow.right.circle.fill"
+            case "blocked": "exclamationmark.circle.fill"
+            default: "circle"
+            }
+        }
+
+        var color: Color {
+            switch state {
+            case "complete": .green
+            case "current": .accentColor
+            case "blocked": .orange
+            default: .secondary
+            }
         }
     }
+
+    let status: String
+    let hasConfig: Bool
+    let summary: String
+    let steps: [Step]
+    let nextAction: String
+    let resultsAvailable: Bool
+}
+
+private enum WorkspaceHub: String, CaseIterable {
+    case experiment = "Experiment Hub"
+    case run = "Run Hub"
+    case study = "Study Hub"
+    case plasmid = "Plasmid Hub"
+}
+
+private enum ExperimentPage: String, CaseIterable {
+    case setup = "Set up a new run"
+    case process = "Process a run"
+}
+
+private enum RunPage: String, CaseIterable {
+    case results = "Run hub"
+    case plots = "Edit a plot"
 }
 
 private struct DesktopWorkspace: View {
     @StateObject private var editor = Editor()
-    @State private var destination: WorkspaceDestination? = .plots
+    @State private var hub = WorkspaceHub.experiment
+    @State private var experimentPage = ExperimentPage.setup
+    @State private var runPage = RunPage.results
+    @State private var lifecycle: WorkspaceLifecycle?
+    @State private var lifecycleRun = ""
+    @State private var lifecycleWorkspace: URL?
+    @State private var lifecycleError = ""
+    @State private var lifecycleDetails = false
+    @State private var searchExpanded = false
+    @State private var query = ""
+    @State private var matches: [WorkspaceMatch] = []
+    @State private var searchMessage = ""
+    @State private var selectedStudy: String?
+    @State private var catalogRevision = 0
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $destination) {
-                Section("Experiment Hub") {
-                    sidebarItem("Run Setup", icon: "square.grid.3x3", destination: .setup)
-                    sidebarItem("Processing", icon: "waveform.path", destination: .processing)
-                }
-                Section("Run Hub") {
-                    sidebarItem("Run Results", icon: "tablecells", destination: .results)
-                    sidebarItem("Plot Editor", icon: "chart.xyaxis.line", destination: .plots)
-                }
-                Section("Library") {
-                    sidebarItem("Study Hub", icon: "books.vertical", destination: .studies)
-                    sidebarItem("Plasmid Hub", icon: "point.3.connected.trianglepath.dotted", destination: .plasmids)
-                }
-            }
-            .listStyle(.sidebar)
-            .safeAreaInset(edge: .bottom) {
-                if let workspace = editor.workspace {
-                    Label(workspace.lastPathComponent, systemImage: "folder")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .help(workspace.path)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 168, ideal: 190, max: 240)
-        } detail: {
-            ZStack {
-                // Keep the setup draft alive while users visit another destination.
-                SetupWorkspace(workspace: editor.workspace, send: editor.setup)
-                    .opacity(destination == .setup && editor.workspace != nil ? 1 : 0)
-                    .allowsHitTesting(destination == .setup && editor.workspace != nil)
-                    .accessibilityHidden(destination != .setup || editor.workspace == nil)
-                if editor.workspace == nil {
-                    welcome
-                } else {
+        VStack(spacing: 0) {
+            if editor.workspace == nil {
+                welcome
+            } else {
+                workspaceHeader
+                Divider()
+                if hub == .experiment { experimentHeader }
+                if hub == .run { tabRow("Run tools", values: RunPage.allCases, selection: $runPage) }
+                ZStack {
+                    // Keep the draft mounted while users visit another hub or process a run.
+                    SetupWorkspace(workspace: editor.workspace, selectedRun: editor.run,
+                                   revision: catalogRevision, send: editor.setup,
+                                   onSaved: { name in updateCatalog(selecting: name, openProcess: true) },
+                                   onRenamed: { name in updateCatalog(selecting: name) })
+                        .opacity(showSetup ? 1 : 0)
+                        .allowsHitTesting(showSetup)
+                        .accessibilityHidden(!showSetup)
                     activeHub
                 }
+                .frame(maxHeight: .infinity)
             }
-            .navigationTitle(destination?.title ?? "Main Hub")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(action: editor.chooseWorkspace) {
-                        Label("Open Workspace…", systemImage: "folder")
-                    }
-                    .disabled(editor.busy)
-                    .help("Open another experiments workspace")
+        }
+        .navigationTitle("Main Hub")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: editor.chooseWorkspace) {
+                    Label("Open Workspace…", systemImage: "folder")
+                }
+                .disabled(editor.busy)
+                .help("Open another experiments workspace")
+            }
+        }
+        .frame(minWidth: 850, minHeight: 610)
+        .task { await editor.restoreWorkspace() }
+        .task(id: LifecycleKey(workspace: editor.workspace, run: editor.run, revision: catalogRevision, hub: hub,
+                               page: experimentPage)) {
+            lifecycleError = ""
+            guard let workspace = editor.workspace else { return }
+            if lifecycleWorkspace != workspace || lifecycleRun != editor.run { lifecycle = nil }
+            await refreshLifecycle()
+            if hub == .experiment && experimentPage == .process && !editor.run.isEmpty {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(5)) }
+                    catch { break }
+                    await refreshLifecycle()
                 }
             }
         }
-        .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 850, minHeight: 510)
-        .task { await editor.restoreWorkspace() }
     }
 
-    private func sidebarItem(_ title: String, icon: String, destination: WorkspaceDestination) -> some View {
-        Label(title, systemImage: icon).tag(destination)
+    private struct LifecycleKey: Equatable {
+        let workspace: URL?
+        let run: String
+        let revision: Int
+        let hub: WorkspaceHub
+        let page: ExperimentPage
+    }
+
+    private var showSetup: Bool { hub == .experiment && experimentPage == .setup }
+
+    private var workspaceHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Experiment main hub").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let url = editor.workspace {
+                    Label(url.lastPathComponent, systemImage: "folder")
+                        .foregroundStyle(.secondary).font(.caption).help(url.path)
+                }
+            }
+            DisclosureGroup("Search all workspace records", isExpanded: $searchExpanded) {
+                workspaceSearch
+            }
+            HStack {
+                Picker("Selected experiment", selection: Binding(get: { editor.run }, set: { id in
+                    Task { await editor.chooseRun(id) }
+                })) {
+                    Text("Choose an experiment").tag("")
+                    ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
+                }.disabled(editor.busy || editor.runs.isEmpty)
+                Button { updateCatalog() } label: {
+                    Label("Refresh experiment list", systemImage: "arrow.clockwise")
+                }.labelStyle(.iconOnly).help("Refresh experiment list").disabled(editor.busy)
+            }
+            if let lifecycle, !lifecycle.status.isEmpty {
+                Text(lifecycle.status + " · " + lifecycle.summary)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            tabRow("Hubs", values: WorkspaceHub.allCases, selection: $hub)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .background(.bar)
+    }
+
+    private var workspaceSearch: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Search runs, dossiers, and studies", text: $query).textFieldStyle(.roundedBorder)
+            if !matches.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(matches) { hit in
+                            Button {
+                                searchExpanded = false
+                                if hit.kind == "Run" {
+                                    openResults()
+                                    Task { await editor.chooseRun(hit.target) }
+                                } else {
+                                    selectedStudy = (hit.kind == "Family study" ? "study:" : "dossier:") + hit.target
+                                    hub = .study
+                                }
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(hit.kind + " · " + hit.title)
+                                    Text(hit.detail).font(.caption).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }.buttonStyle(.bordered)
+                        }
+                    }
+                }.frame(height: 110)
+            } else if !searchMessage.isEmpty {
+                Text(searchMessage).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.top, 5)
+        .task(id: query) {
+            matches = []
+            searchMessage = ""
+            let input = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !input.isEmpty else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(300))
+                let results = try await editor.search(input)
+                guard !Task.isCancelled else { return }
+                matches = results
+                if results.isEmpty { searchMessage = "No matching records." }
+            } catch {
+                if !Task.isCancelled { searchMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    private var experimentHeader: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Experiment Hub").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if let lifecycle {
+                HStack(spacing: 8) {
+                    ForEach(lifecycle.steps) { step in
+                        Label(step.label, systemImage: step.indicator)
+                            .foregroundStyle(step.color).font(.callout.weight(.medium))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .help(step.detail)
+                            .accessibilityValue(step.state)
+                    }
+                }
+                HStack {
+                    Text(lifecycle.nextAction).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if lifecycle.resultsAvailable {
+                        Button("Review results in Run Hub", action: openResults)
+                    }
+                }
+                DisclosureGroup("Lifecycle details", isExpanded: $lifecycleDetails) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(lifecycle.steps) { step in
+                            Text(step.label + " · " + step.detail).font(.caption)
+                        }
+                    }.padding(.top, 5)
+                }.font(.caption)
+            }
+            if !lifecycleError.isEmpty {
+                Text(lifecycleError).font(.caption).foregroundStyle(.secondary)
+            }
+            tabRow("Experiment tools", values: ExperimentPage.allCases, selection: $experimentPage)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func tabRow<T: RawRepresentable & Hashable>(_ label: String, values: [T],
+                                                       selection: Binding<T>) -> some View where T.RawValue == String {
+        Picker(label, selection: selection) {
+            ForEach(values, id: \.self) { value in Text(value.rawValue).tag(value) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel(label)
+    }
+
+    private func refreshLifecycle() async {
+        let run = editor.run
+        let workspace = editor.workspace
+        do {
+            let result = try await editor.lifecycle()
+            guard !Task.isCancelled, run == editor.run, workspace == editor.workspace else { return }
+            lifecycle = result
+            lifecycleRun = run
+            lifecycleWorkspace = workspace
+            lifecycleError = ""
+        } catch {
+            if !Task.isCancelled { lifecycleError = error.localizedDescription }
+        }
+    }
+
+    private func updateCatalog(selecting name: String? = nil, openProcess: Bool = false) {
+        Task {
+            await editor.refreshRuns(selecting: name)
+            catalogRevision += 1
+            if openProcess && editor.run == name {
+                hub = .experiment
+                experimentPage = .process
+            }
+        }
+    }
+
+    private func openResults() {
+        hub = .run
+        runPage = .results
     }
 
     private var welcome: some View {
@@ -865,13 +1106,16 @@ private struct DesktopWorkspace: View {
     }
 
     @ViewBuilder private var activeHub: some View {
-        switch destination ?? .plots {
-        case .setup:
-            EmptyView()
-        case .processing:
-            ProcessingWorkspace(workspace: editor.workspace, send: editor.process)
-        case .studies:
-            CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("studies") }) { item in
+        switch hub {
+        case .experiment:
+            if experimentPage == .process {
+                ProcessingWorkspace(workspace: editor.workspace, run: editor.run,
+                                    configured: lifecycle?.hasConfig == true,
+                                    send: editor.process, onOutputChanged: { updateCatalog() })
+            }
+        case .study:
+            CatalogBrowser(workspace: editor.workspace, initialSelection: selectedStudy,
+                           load: { try await editor.catalog("studies") }) { item in
                 VStack(alignment: .leading) {
                     HStack {
                         Text(item.title).font(.headline)
@@ -882,7 +1126,7 @@ private struct DesktopWorkspace: View {
                         Menu("Open Linked Run") {
                             ForEach(linked, id: \.self) { id in
                                 Button(id) {
-                                    destination = .results
+                                    openResults()
                                     Task { await editor.chooseRun(id) }
                                 }.disabled(!editor.runs.contains(id))
                             }
@@ -894,7 +1138,7 @@ private struct DesktopWorkspace: View {
                     }
                 }.padding()
             }
-        case .plasmids:
+        case .plasmid:
             CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("plasmids") }) { item in
                 VStack(alignment: .leading) {
                     Text(item.title).font(.headline)
@@ -916,27 +1160,12 @@ private struct DesktopWorkspace: View {
                     }
                 }.padding()
             }
-        case .results:
-            VStack(spacing: 0) {
-                HStack {
-                    Picker("Run", selection: Binding(get: { editor.run }, set: { id in
-                        Task { await editor.chooseRun(id) }
-                    })) {
-                        Text("Choose a run").tag("")
-                        ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
-                    }
-                    .disabled(editor.busy)
-                    .frame(maxWidth: 455)
-                    Spacer()
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .background(.bar)
-                Divider()
+        case .run:
+            if runPage == .results {
                 ResultsBrowser(run: editor.run, send: editor.results).id(editor.run)
+            } else {
+                PlotWindow(editor: editor)
             }
-        case .plots:
-            PlotWindow(editor: editor)
         }
     }
 }

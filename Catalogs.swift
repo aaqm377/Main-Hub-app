@@ -21,6 +21,7 @@ struct CatalogItem: Decodable, Identifiable {
 
 struct CatalogBrowser<Detail: View>: View {
     let workspace: URL?
+    var initialSelection: String? = nil
     let load: () async throws -> [CatalogItem]
     @ViewBuilder let detail: (CatalogItem) -> Detail
 
@@ -78,6 +79,13 @@ struct CatalogBrowser<Detail: View>: View {
             }
         }
         .task(id: workspace) { await refresh() }
+        .onChange(of: initialSelection) { _, value in
+            if let value {
+                search = ""
+                group = ""
+                selection = value
+            }
+        }
     }
 
     private var filtered: [CatalogItem] {
@@ -97,6 +105,7 @@ struct CatalogBrowser<Detail: View>: View {
             guard !Task.isCancelled else { return }
             items = loaded
             error = ""
+            if selection == nil { selection = initialSelection }
             if !items.contains(where: { $0.group == group }) { group = "" }
         } catch {
             guard !Task.isCancelled else { return }
