@@ -1,0 +1,88 @@
+"""Line-delimited JSON bridge from the native desktop app to plot services."""
+
+from contextlib import redirect_stdout
+import json
+from pathlib import Path
+import sys
+from uuid import uuid4
+
+WORKSPACE = Path.cwd().resolve()
+sys.path.insert(0, str(WORKSPACE))
+
+from functions.main_hub.controller import discover_runs
+from functions.main_hub.plot_editor import (
+    list_editable_plot_recipes,
+    list_plot_editor_recreation_sources,
+    plot_editor_fields_from_recreation,
+    preview_plot_editor,
+    save_plot_editor_preview,
+    select_editable_plot_recipe,
+    select_plot_editor_recreation_source,
+)
+
+FIELDS = ("title", "xlabel", "ylabel", "xlim", "ylim", "grid")
+
+
+class Session:
+    def __init__(self):
+        self.runs = {}
+        self.preview = None
+
+    def handle(self, request):
+        action = request["action"]
+        if action == "runs":
+            self.runs = {
+                run.name: run for run in discover_runs(WORKSPACE / "experiment_data")
+                if (run.path / "results").is_dir() and run.path.resolve().parent == WORKSPACE / "experiment_data"
+            }
+            return list(self.runs)
+        run = self.runs[request["run"]]
+        if action == "plots":
+            return [{"id": plot.id, "label": plot.label} for plot in list_editable_plot_recipes(run)]
+
+        plot = select_editable_plot_recipe(run, request["plot"])
+        if plot is None:
+            raise ValueError("The selected plot is unavailable. Reload the run.")
+        if action == "save":
+            token, pending_run, pending_plot, preview = self.preview or (None, None, None, None)
+            if token is None or (token, pending_run, pending_plot) != (request["token"], run.name, plot.id):
+                raise ValueError("Generate and review a fresh preview before saving.")
+            saved = save_plot_editor_preview(run, preview)
+            self.preview = None
+            return saved.iteration
+
+        sources = list_plot_editor_recreation_sources(run, plot)
+        versions = [{"id": source.id, "label": source.label} for source in sources if source.reusable]
+        if action not in {"open", "preview"}:
+            raise ValueError(f"Unknown action: {action}")
+        self.preview = None
+        source = select_plot_editor_recreation_source(sources, request.get("source"))
+        if source is not None and not source.reusable:
+            raise ValueError(source.reuse_error or "This edit cannot be reopened.")
+        fields = plot_editor_fields_from_recreation(plot, source)
+        if action == "preview":
+            if request["revision"] != plot.index_sha256:
+                raise ValueError("The baseline changed. Reopen the plot before editing.")
+            edits = request["fields"]
+            if set(edits) != set(FIELDS):
+                raise ValueError("Invalid plot editor fields.")
+            fields.update(edits)
+
+        preview = preview_plot_editor(run, plot, fields)
+        token = None
+        if action == "preview":
+            token = uuid4().hex
+            self.preview = (token, run.name, plot.id, preview)
+        return {"fields": {key: fields[key] for key in FIELDS}, "versions": versions,
+                "svg": preview.svg, "token": token, "revision": plot.index_sha256}
+
+
+if __name__ == "__main__":
+    session = Session()
+    for line in sys.stdin:
+        try:
+            with redirect_stdout(sys.stderr):
+                result = {"value": session.handle(json.loads(line))}
+        except Exception as error:
+            result = {"error": str(error)}
+        print(json.dumps(result), flush=True)
