@@ -1,0 +1,176 @@
+"""Native Run Hub access to the shared record and evidence services."""
+
+from hashlib import sha256
+from uuid import uuid4
+
+from functions.experiment_records.interactive_fit_evidence import (
+    InteractiveFitSvg,
+    list_interactive_fit_svgs,
+)
+from functions.experiment_records.manual_evidence import (
+    PlotIterationSvg,
+    list_downloaded_svgs,
+    list_plot_iteration_svgs,
+    plan_interactive_fit_evidence,
+    plan_manual_svg_evidence,
+    plan_plot_iteration_evidence,
+    write_manual_svg_evidence,
+)
+from functions.experiment_records.record_editor import (
+    EDITABLE_ENTRY_SECTIONS,
+    EDITABLE_TEXT_SECTIONS,
+    FIGURE_REFERENCE,
+    RecordEditError,
+    RecordEntry,
+    RecordField,
+    RecordUpdate,
+    load_experiment_record,
+    merge_conclusion_evidence,
+    new_record_entry,
+    plan_record_update,
+    write_record_update,
+)
+
+
+def _evidence_fields(value, available_figures):
+    references = tuple(dict.fromkeys(FIGURE_REFERENCE.findall(value)))
+    return {
+        "details": merge_conclusion_evidence(value, [ref for ref in references if ref not in available_figures]),
+        "figureIDs": [ref for ref in references if ref in available_figures],
+    }
+
+
+def _encode_entry(entry, available_figures):
+    encoded = {
+        "id": entry.id, "title": entry.title, "notes": entry.notes,
+        "fields": [vars(field) for field in entry.fields],
+    }
+    if entry.section == "Conclusions":
+        value = next((field.value for field in entry.fields if field.name == "Evidence"), "")
+        encoded["evidence"] = _evidence_fields(value, available_figures)
+    return encoded
+
+
+def _decode_entry(section, encoded, available_figures):
+    fields = []
+    for field in encoded["fields"]:
+        name, value = field["name"], field["value"]
+        if section == "Conclusions" and name == "Evidence":
+            evidence = encoded["evidence"]
+            if evidence != _evidence_fields(value, available_figures):
+                references = [*evidence["figureIDs"], *FIGURE_REFERENCE.findall(evidence["details"])]
+                value = merge_conclusion_evidence(evidence["details"], references)
+        fields.append(RecordField(name, value))
+    return RecordEntry(encoded["id"].strip(), section, encoded["title"].strip(), tuple(fields), encoded["notes"])
+
+
+def _sources(run_path):
+    return {
+        f"{kind}:{source.relative_path.as_posix()}": (kind, source)
+        for kind, sources in (
+            ("Downloaded SVG", list_downloaded_svgs(run_path)),
+            ("Saved iteration", list_plot_iteration_svgs(run_path)),
+            ("Interactive fit", list_interactive_fit_svgs(run_path)),
+        )
+        for source in sources
+    }
+
+
+class RecordSession:
+    def __init__(self, workspace):
+        self.root = (workspace / "experiment_data").resolve()
+        self.review = None
+
+    def _load(self, run_path):
+        if run_path.resolve().parent != self.root:
+            raise RecordEditError("Select a run from this workspace.")
+        record = load_experiment_record(run_path)
+        manifest = (record.canonical_note_path.parent / record.metadata["evidence_manifest"]).resolve()
+        if not record.canonical_note_path.resolve().is_relative_to(self.root) or not manifest.is_relative_to(self.root):
+            raise RecordEditError("The canonical record and its evidence manifest must be inside this workspace.")
+        revision = record.source_sha256 + ":" + sha256(manifest.read_bytes()).hexdigest()
+        return record, revision
+
+    def _document(self, run_path):
+        record, revision = self._load(run_path)
+        figures = {figure.id for figure in record.figures}
+        sources = []
+        source_error = None
+        try:
+            for key, (kind, source) in _sources(run_path).items():
+                sources.append({
+                    "id": key, "title": source.title, "kind": kind,
+                    "path": source.relative_path.as_posix(),
+                })
+        except (OSError, ValueError) as error:
+            source_error = str(error)
+        return {
+            "canonicalPath": str(record.canonical_note_path),
+            "canonicalRun": record.canonical_run,
+            "isMirror": record.is_mirror,
+            "revision": revision,
+            "warnings": [str(issue) for issue in record.validation_issues],
+            "narrative": [{"name": section.name, "text": section.content}
+                          for section in record.sections if section.name in EDITABLE_TEXT_SECTIONS],
+            "sections": [{"name": section.name,
+                          "entries": [_encode_entry(entry, figures) for entry in record.entries_for(section.name)]}
+                         for section in record.sections if section.name in EDITABLE_ENTRY_SECTIONS],
+            "figures": [{"id": figure.id, "caption": figure.caption,
+                         "path": str(figure.snapshot_path), "supports": figure.supports}
+                        for figure in record.figures],
+            "sources": sources, "sourceError": source_error,
+        }
+
+    def handle(self, run_path, request):
+        action = request["action"]
+        if action == "load":
+            return {"document": self._document(run_path)}
+
+        record, revision = self._load(run_path)
+        if request.get("revision") != revision:
+            raise RecordEditError("The record or evidence manifest changed on disk. Reload the record before continuing.")
+        figures = {figure.id for figure in record.figures}
+
+        if action == "new_entry":
+            entry = new_record_entry(request["section"], tuple(request["existingIDs"]))
+            return {"entry": _encode_entry(entry, figures)}
+        if action == "review":
+            self.review = None
+            changes = request["changes"]
+            texts = changes.get("texts", {})
+            sections = {
+                section: tuple(_decode_entry(section, entry, figures) for entry in entries)
+                for section, entries in changes.get("entries", {}).items()
+            }
+            if not texts and not sections:
+                return {"review": {"changed": False, "token": None, "diff": "", "issues": []}}
+            plan = plan_record_update(record, RecordUpdate(text_by_section=texts, entries_by_section=sections))
+            token = uuid4().hex if plan.changed and plan.valid else None
+            if token:
+                self.review = (run_path, revision, token, plan)
+            return {"review": {"changed": plan.changed, "token": token, "diff": plan.diff_text,
+                               "issues": [str(issue) for issue in plan.blocking_issues]}}
+        if action == "save":
+            details = (run_path, revision, request.get("token"))
+            if not request.get("confirmed") or not self.review or details != self.review[:3]:
+                raise RecordEditError("Review and confirm the current Markdown diff before saving.")
+            plan = self.review[3]
+            self.review = None
+            saved = write_record_update(plan)
+            return {"document": self._document(run_path), "message": f"Saved {saved.name}."}
+        if action == "curate":
+            selection = _sources(run_path).get(request["source"])
+            if selection is None:
+                raise RecordEditError("The evidence source is unavailable. Reload the record to refresh the sources.")
+            _, source = selection
+            kwargs = {"source_run_path": run_path, "caption": request["caption"]}
+            if isinstance(source, PlotIterationSvg):
+                plan = plan_plot_iteration_evidence(record, source=source, **kwargs)
+            elif isinstance(source, InteractiveFitSvg):
+                plan = plan_interactive_fit_evidence(record, source=source, **kwargs)
+            else:
+                plan = plan_manual_svg_evidence(record, source_relative_path=source.relative_path, **kwargs)
+            write_manual_svg_evidence(plan)
+            self.review = None
+            return {"document": self._document(run_path), "message": f"Created {plan.figure_id} as curated evidence."}
+        raise RecordEditError(f"Unknown experiment record action: {action}")

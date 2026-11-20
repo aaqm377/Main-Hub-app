@@ -67,6 +67,7 @@ private struct Request: Encodable {
     var setup: SetupRequest? = nil
     var processing: ProcessingRequest? = nil
     var results: ResultsRequest? = nil
+    var record: ExperimentRecordRequest? = nil
     var query: String? = nil
 }
 
@@ -213,6 +214,11 @@ private final class Editor: ObservableObject {
     func results(_ request: ResultsRequest) async throws -> ResultsReply {
         guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
         return try await engine.request(Request(action: "results", run: request.run, results: request))
+    }
+
+    func experimentRecord(_ request: ExperimentRecordRequest) async throws -> ExperimentRecordReply {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: "record", run: request.run, record: request))
     }
 
     func catalog(_ action: String) async throws -> [CatalogItem] {
@@ -840,6 +846,7 @@ private enum ExperimentPage: String, CaseIterable {
 private enum RunPage: String, CaseIterable {
     case results = "Run hub"
     case plots = "Edit a plot"
+    case record = "Experiment Record"
 }
 
 private struct DesktopWorkspace: View {
@@ -904,6 +911,7 @@ private struct DesktopWorkspace: View {
     }
 
     private var showSetup: Bool { hub == .experiment && experimentPage == .setup }
+    private var showRecord: Bool { hub == .run && runPage == .record }
 
     private var workspace: some View {
         HStack(spacing: 0) {
@@ -925,6 +933,11 @@ private struct DesktopWorkspace: View {
                         .opacity(showSetup ? 1 : 0)
                         .allowsHitTesting(showSetup)
                         .accessibilityHidden(!showSetup)
+                    ExperimentRecordWorkspace(run: editor.run, active: showRecord, send: editor.experimentRecord)
+                        .id(editor.run)
+                        .opacity(showRecord ? 1 : 0)
+                        .allowsHitTesting(showRecord)
+                        .accessibilityHidden(!showRecord)
                     activeHub
                 }
                 .frame(maxHeight: .infinity)
@@ -1166,10 +1179,13 @@ private struct DesktopWorkspace: View {
                 }.padding()
             }
         case .run:
-            if runPage == .results {
+            switch runPage {
+            case .results:
                 ResultsBrowser(run: editor.run, send: editor.results).id(editor.run)
-            } else {
+            case .plots:
                 PlotWindow(editor: editor)
+            case .record:
+                EmptyView()
             }
         }
     }

@@ -38,6 +38,7 @@ from functions.main_hub.plot_editor import (
 from setup_engine import SetupSession
 from processing_engine import ProcessingSession
 from results_engine import ResultsSession
+from record_engine import RecordSession
 
 VISIBLE_FIELDS = {
     section: tuple({"id": field, "label": LABELS.get(field, field.replace("_", " ").capitalize())}
@@ -53,6 +54,7 @@ class Session:
         self.setup = SetupSession(WORKSPACE)
         self.processing = ProcessingSession(WORKSPACE)
         self.results = ResultsSession(WORKSPACE)
+        self.records = RecordSession(WORKSPACE)
 
     def handle(self, request):
         action = request["action"]
@@ -111,6 +113,8 @@ class Session:
             raise ValueError("This run moved. Refresh the experiment list.")
         if action == "results":
             return self.results.handle(describe_run(run.path), request["results"])
+        if action == "record":
+            return self.records.handle(run.path, request["record"])
         if action == "plots":
             return [{"id": plot.id, "label": plot.label} for plot in list_editable_plot_recipes(run)]
 
