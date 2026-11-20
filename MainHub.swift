@@ -7,13 +7,38 @@ private struct Choice: Codable, Identifiable {
     let label: String
 }
 
-private struct PlotFields: Codable, Equatable {
-    var title = ""
-    var xlabel = ""
-    var ylabel = ""
-    var xlim = "auto"
-    var ylim = "auto"
-    var grid = false
+private enum PlotValue: Codable, Equatable {
+    case text(String), number(Double), flag(Bool), array([PlotValue]), object([String: PlotValue]), empty
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .empty }
+        else if let flag = try? value.decode(Bool.self) { self = .flag(flag) }
+        else if let number = try? value.decode(Double.self) { self = .number(number) }
+        else if let text = try? value.decode(String.self) { self = .text(text) }
+        else if let array = try? value.decode([PlotValue].self) { self = .array(array) }
+        else { self = .object(try value.decode([String: PlotValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .text(let text): try value.encode(text)
+        case .number(let number): try value.encode(number)
+        case .flag(let flag): try value.encode(flag)
+        case .array(let array): try value.encode(array)
+        case .object(let object): try value.encode(object)
+        case .empty: try value.encodeNil()
+        }
+    }
+}
+
+private typealias PlotFields = [String: PlotValue]
+
+private struct ConditionPreset: Decodable, Identifiable {
+    let id: String
+    let label: String
+    let conditions: [String]
 }
 
 private struct Preview: Decodable {
@@ -22,6 +47,12 @@ private struct Preview: Decodable {
     let svg: String
     let token: String?
     let revision: String
+    let sections: [String: [Choice]]
+    let conditions: [Choice]
+    let presets: [ConditionPreset]
+    let labelOptions: [String: [String]]
+    let override: String
+    let warnings: [String]
 }
 
 private struct Request: Encodable {
@@ -32,6 +63,7 @@ private struct Request: Encodable {
     var revision: String? = nil
     var fields: PlotFields? = nil
     var token: String? = nil
+    var changes: [String: String]? = nil
 }
 
 private struct Reply<Value: Decodable>: Decodable {
@@ -111,7 +143,11 @@ private final class Editor: ObservableObject {
     @Published var run = ""
     @Published var plot = ""
     @Published var source = ""
-    @Published var fields = PlotFields()
+    @Published private(set) var fields = PlotFields()
+    @Published private(set) var opened: Preview?
+    @Published private(set) var overrideText = ""
+    @Published private(set) var undoStack: [PlotFields] = []
+    @Published private(set) var redoStack: [PlotFields] = []
     @Published var svg = ""
     @Published var busy = false
     @Published var status = ""
@@ -190,21 +226,28 @@ private final class Editor: ObservableObject {
         guard let engine else { return }
         let result: Preview = try await engine.request(
             Request(action: "open", run: run, plot: plot, source: source.isEmpty ? nil : source))
+        opened = result
         fields = result.fields
+        overrideText = result.override
+        undoStack = []
+        redoStack = []
         versions = result.versions
         svg = result.svg
         revision = result.revision
     }
 
-    func updatePreview() async {
+    func updatePreview(action: String = "preview", changes: [String: String]? = nil) async {
         await perform {
             guard let engine, canPreview else { return }
             reviewed = nil
             let result: Preview = try await engine.request(
-                Request(action: "preview", run: run, plot: plot, source: source.isEmpty ? nil : source,
-                        revision: revision, fields: fields))
+                Request(action: action, run: run, plot: plot, source: source.isEmpty ? nil : source,
+                        revision: revision, fields: fields, changes: changes))
+            replaceFields(result.fields)
             svg = result.svg
+            overrideText = result.override
             reviewed = result
+            status = result.warnings.joined(separator: "\n")
         }
     }
 
@@ -221,11 +264,64 @@ private final class Editor: ObservableObject {
         }
     }
 
+    func change(_ key: String, to value: PlotValue) {
+        var updated = fields
+        updated[key] = value
+        replaceFields(updated)
+    }
+
+    private func replaceFields(_ updated: PlotFields) {
+        guard updated != fields else { return }
+        undoStack.append(fields)
+        if undoStack.count > 50 { undoStack.removeFirst() }
+        redoStack = []
+        fields = updated
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(fields)
+        fields = previous
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(fields)
+        fields = next
+    }
+
+    func reset(_ section: String) {
+        guard let opened else { return }
+        var updated = fields
+        for field in opened.sections[section] ?? [] {
+            updated[field.id] = opened.fields[field.id]
+        }
+        if section == "Appearance" {
+            updated["_gradient_auto_colors"] = opened.fields["_gradient_auto_colors"]
+        }
+        replaceFields(updated)
+    }
+
+    func resetCondition(_ identity: String) {
+        guard let opened else { return }
+        var updated = fields
+        for key in ["condition_styles", "standard_error_colors", "_gradient_auto_colors"] {
+            guard case .object(let original) = opened.fields[key], case .object(var current) = fields[key] else { continue }
+            current[identity] = original[identity]
+            updated[key] = .object(current)
+        }
+        replaceFields(updated)
+    }
+
     private func clearPlot() {
         plot = ""
         source = ""
         versions = []
         fields = PlotFields()
+        opened = nil
+        overrideText = ""
+        undoStack = []
+        redoStack = []
         svg = ""
         revision = ""
         reviewed = nil
@@ -268,6 +364,219 @@ private struct SVGPreview: NSViewRepresentable {
     }
 }
 
+private struct PlotOptions: View {
+    @ObservedObject var editor: Editor
+    let opened: Preview
+    @State private var section = "Axes"
+    @State private var selectedPresets: Set<String> = []
+    @State private var inspectedCondition = ""
+    @State private var batchProperty = "color"
+    @State private var batchValue = ""
+
+    private let order = ["Conditions", "Appearance", "Axes", "Title & legend",
+                         "Light schedule", "Figure", "Transfer & advanced"]
+    private let choices = [
+        "xscale": ["linear", "log", "symlog", "logit"],
+        "yscale": ["linear", "log", "symlog", "logit"],
+        "gradient_palette": ["Blue", "Green", "Red", "Custom"],
+        "gradient_parameter": ["order", "parameter_1", "parameter_2"],
+        "gradient_control_mode": ["auto", "legacy"],
+        "light_schedule_type": ["intervals", "duty_cycle"],
+        "light_schedule_unit": ["hours", "minutes"],
+        "light_schedule_position": ["top", "bottom"],
+        "legend_location": ["best", "upper right", "upper left", "lower left", "lower right",
+                            "right", "center left", "center right", "lower center", "upper center", "center"],
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Editor section", selection: $section) {
+                ForEach(order, id: \.self) { Text($0).tag($0) }
+            }
+            HStack {
+                Button("Undo", action: editor.undo).disabled(editor.undoStack.isEmpty)
+                Button("Redo", action: editor.redo).disabled(editor.redoStack.isEmpty)
+                Spacer()
+                Button("Reset Section") { editor.reset(section) }
+            }
+            ForEach(opened.sections[section] ?? []) { field in
+                fieldControl(field)
+            }
+            if section == "Axes" {
+                Text("Limits accept auto or [minimum, maximum].").font(.caption).foregroundStyle(.secondary)
+            }
+            if section == "Appearance" {
+                let displayed = opened.conditions.filter { selection.contains($0.id) }
+                Picker("Inspect condition", selection: $inspectedCondition) {
+                    Text("Choose a displayed condition").tag("")
+                    ForEach(displayed) { Text($0.label).tag($0.id) }
+                }
+                if !inspectedCondition.isEmpty, selection.contains(inspectedCondition) {
+                    Button("Reset Condition") { editor.resetCondition(inspectedCondition) }
+                }
+                Button("Apply Gradient") { Task { await editor.updatePreview(action: "apply_gradient") } }
+                    .disabled(editor.fields["gradient_enabled"] != .flag(true))
+                DisclosureGroup("Batch appearance for displayed conditions") {
+                    Picker("Property", selection: $batchProperty) {
+                        Text("Main color").tag("color")
+                        Text("Line style").tag("linestyle")
+                        Text("Marker").tag("marker")
+                        Text("Standard error color").tag("standard_error_color")
+                    }
+                    TextField("HEX color or style code", text: $batchValue)
+                    Button("Apply to Displayed Conditions") {
+                        let changes = [batchProperty: batchValue]
+                        Task { await editor.updatePreview(action: "apply_batch", changes: changes) }
+                    }.disabled(selection.isEmpty || batchValue.isEmpty)
+                }
+            }
+            if section == "Transfer & advanced" {
+                HStack {
+                    Button("Apply Override") { Task { await editor.updatePreview(action: "apply_override") } }
+                    Button("Copy Preview Override") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(editor.overrideText, forType: .string)
+                    }
+                }
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+
+    @ViewBuilder
+    private func fieldControl(_ field: Choice) -> some View {
+        let key = field.id
+        switch editor.fields[key] ?? .empty {
+        case .text(let text):
+            if let options = choices[key] {
+                Picker(field.label, selection: textBinding(key, fallback: text)) {
+                    ForEach(options.contains(text) ? options : [text] + options, id: \.self) { Text($0).tag($0) }
+                }
+            } else if ["series", "master_visual_override", "light_schedule_intervals"].contains(key) {
+                DisclosureGroup(field.label) {
+                    TextEditor(text: textBinding(key)).font(.system(.caption, design: .monospaced))
+                        .frame(minHeight: 78).accessibilityLabel(field.label)
+                }
+            } else {
+                LabeledContent(field.label) { TextField(field.label, text: textBinding(key)).labelsHidden() }
+            }
+        case .flag:
+            Toggle(field.label, isOn: Binding(
+                get: { editor.fields[key] == .flag(true) },
+                set: { editor.change(key, to: .flag($0)) }))
+        case .number:
+            numberControl(field)
+        case .empty:
+            if key == "line_width" { numberControl(field) }
+        case .array:
+            if key == "included_conditions" { conditionsControl }
+        case .object:
+            mappingControl(field)
+        }
+    }
+
+    private func textBinding(_ key: String, fallback: String = "") -> Binding<String> {
+        Binding(get: {
+            if case .text(let value) = editor.fields[key] { return value }
+            return fallback
+        }, set: { editor.change(key, to: .text($0)) })
+    }
+
+    private func numberControl(_ field: Choice) -> some View {
+        LabeledContent(field.label) {
+            TextField(field.label, value: Binding<Double?>(
+                get: {
+                    if case .number(let value) = editor.fields[field.id] { return value }
+                    return nil
+                },
+                set: { value in
+                    if let value { editor.change(field.id, to: .number(value)) }
+                    else if field.id == "line_width" { editor.change(field.id, to: .empty) }
+                }), format: .number.grouping(.never))
+                .labelsHidden()
+        }
+    }
+
+    private var selection: Set<String> {
+        guard case .array(let values) = editor.fields["included_conditions"] else { return [] }
+        return Set(values.compactMap {
+            if case .text(let value) = $0 { return value }
+            return nil
+        })
+    }
+
+    private func select(_ conditions: Set<String>) {
+        editor.change("included_conditions", to: .array(opened.conditions
+            .filter { conditions.contains($0.id) }.map { .text($0.id) }))
+    }
+
+    private var conditionsControl: some View {
+        DisclosureGroup("Displayed conditions (\(selection.count))") {
+            HStack {
+                Button("Select All") { select(Set(opened.conditions.map(\.id))) }
+                Button("Clear") { select([]) }
+            }
+            if !opened.presets.isEmpty {
+                DisclosureGroup("Condition presets") {
+                    ForEach(opened.presets) { preset in
+                        Toggle(preset.label, isOn: Binding(
+                            get: { selectedPresets.contains(preset.id) },
+                            set: { value in
+                                if value { selectedPresets.insert(preset.id) }
+                                else { selectedPresets.remove(preset.id) }
+                            }))
+                    }
+                    Button("Apply Presets") {
+                        select(Set(opened.presets.filter { selectedPresets.contains($0.id) }.flatMap(\.conditions)))
+                    }.disabled(selectedPresets.isEmpty)
+                }
+            }
+            ForEach(opened.conditions) { condition in
+                Toggle(condition.label, isOn: Binding(
+                    get: { selection.contains(condition.id) },
+                    set: { value in
+                        var next = selection
+                        if value { next.insert(condition.id) } else { next.remove(condition.id) }
+                        select(next)
+                    }))
+            }
+        }
+    }
+
+    private func mappingControl(_ field: Choice) -> some View {
+        let key = field.id
+        let options = opened.labelOptions[key]
+        return DisclosureGroup(field.label) {
+            ForEach(options ?? mapping(key).keys.sorted(), id: \.self) { item in
+                if options != nil {
+                    Toggle(item.replacingOccurrences(of: "_", with: " "), isOn: Binding(
+                        get: { mapping(key)[item] == .flag(true) },
+                        set: { setMapped(key, item: item, value: .flag($0)) }))
+                } else if case .text = mapping(key)[item] {
+                    if selection.contains(item), inspectedCondition == item {
+                        TextField(field.label, text: Binding(
+                            get: {
+                                if case .text(let text) = mapping(key)[item] { return text }
+                                return ""
+                            }, set: { setMapped(key, item: item, value: .text($0)) }))
+                    }
+                }
+            }
+        }
+    }
+
+    private func mapping(_ key: String) -> [String: PlotValue] {
+        if case .object(let values) = editor.fields[key] { return values }
+        return [:]
+    }
+
+    private func setMapped(_ key: String, item: String, value: PlotValue) {
+        var values = mapping(key)
+        values[item] = value
+        editor.change(key, to: .object(values))
+    }
+}
+
 private struct PlotWindow: View {
     @StateObject private var editor = Editor()
     @State private var confirmSave = false
@@ -301,16 +610,9 @@ private struct PlotWindow: View {
                             ForEach(editor.versions) { Text($0.label).tag($0.id) }
                         }
                         Divider()
-                        Group {
-                            LabeledContent("Title") { TextField("Title", text: $editor.fields.title).labelsHidden() }
-                            LabeledContent("X label") { TextField("X label", text: $editor.fields.xlabel).labelsHidden() }
-                            LabeledContent("Y label") { TextField("Y label", text: $editor.fields.ylabel).labelsHidden() }
-                            LabeledContent("X limits") { TextField("X limits", text: $editor.fields.xlim).labelsHidden() }
-                            LabeledContent("Y limits") { TextField("Y limits", text: $editor.fields.ylim).labelsHidden() }
-                        }.textFieldStyle(.roundedBorder)
-                        Text("Enter auto or [minimum, maximum].")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Toggle("Show grid", isOn: $editor.fields.grid)
+                        if let opened = editor.opened {
+                            PlotOptions(editor: editor, opened: opened)
+                        }
                         Button("Update Preview") { Task { await editor.updatePreview() } }
                             .keyboardShortcut(.return, modifiers: [.command])
                         Button("Save Plot Iteration…") { confirmSave = true }
