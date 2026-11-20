@@ -381,7 +381,13 @@ private struct SVGPreview: NSViewRepresentable {
         let encoded = Data(svg.utf8).base64EncodedString()
         view.loadHTMLString("""
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
-            <style>body{margin:16px;background:white}img{display:block;width:100%;height:auto}</style>
+            <style>
+            body{display:grid;place-items:center;grid-template: minmax(0,1fr) / minmax(0,1fr);
+                 margin:0;padding:16px;box-sizing:border-box;height:100vh;background:#f1f2f5}
+            img{display:block;width:auto;height:auto;max-width:100%;max-height:100%;
+                background:white;border-radius:6px;box-shadow:0 1px 6px rgb(0 0 0 / 18%)}
+            @media(prefers-color-scheme:dark){body{background:#252629}}
+            </style>
             <img alt="Plot preview" src="data:image/svg+xml;base64,\(encoded)">
             """, baseURL: nil)
     }
@@ -422,11 +428,12 @@ private struct PlotOptions: View {
                 Spacer()
                 Button("Reset Section") { editor.reset(section) }
             }
-            ForEach(opened.sections[section] ?? []) { field in
-                fieldControl(field)
-            }
             if section == "Axes" {
-                Text("Limits accept auto or [minimum, maximum].").font(.caption).foregroundStyle(.secondary)
+                axisControls
+            } else {
+                ForEach(opened.sections[section] ?? []) { field in
+                    fieldControl(field)
+                }
             }
             if section == "Appearance" {
                 let displayed = opened.conditions.filter { selection.contains($0.id) }
@@ -464,6 +471,34 @@ private struct PlotOptions: View {
             }
         }
         .textFieldStyle(.roundedBorder)
+    }
+
+    private var axisControls: some View {
+        let fields = opened.sections["Axes"] ?? []
+        let labels = [
+            "xlabel": "Label", "ylabel": "Label", "xscale": "Scale", "yscale": "Scale",
+            "xlim": "Limits", "ylim": "Limits", "grid": "Show grid",
+            "x_tick_fontsize": "Tick font size", "y_tick_fontsize": "Tick font size",
+            "x_label_fontsize": "Label font size", "y_label_fontsize": "Label font size",
+            "x_tick_rotation": "Tick rotation", "x_label_fields": "Tick label fields",
+            "auto_fit_conditions": "Auto-fit conditions",
+        ]
+        return VStack(alignment: .leading, spacing: 9) {
+            ForEach(["x", "y"], id: \.self) { axis in
+                Text(axis.uppercased() + " Axis")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(fields.filter { $0.id.hasPrefix(axis) }) { field in
+                    fieldControl(Choice(id: field.id, label: labels[field.id] ?? field.label))
+                }
+                Divider()
+            }
+            ForEach(fields.filter { !$0.id.hasPrefix("x") && !$0.id.hasPrefix("y") }) { field in
+                fieldControl(Choice(id: field.id, label: labels[field.id] ?? field.label))
+            }
+            Text("Limits accept auto or [minimum, maximum].")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder
@@ -603,182 +638,306 @@ private struct PlotOptions: View {
 private struct PlotWindow: View {
     @ObservedObject var editor: Editor
     @State private var confirmSave = false
+    @State private var showInspector = true
 
     var body: some View {
         HSplitView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let workspace = editor.workspace {
-                        Text(workspace.path)
-                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    Picker("Run", selection: Binding(get: { editor.run }, set: { id in
-                        Task { await editor.chooseRun(id) }
-                    })) {
-                        Text("Choose a run").tag("")
-                        ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
-                    }.disabled(editor.runs.isEmpty)
-                    Picker("Plot", selection: Binding(get: { editor.plot }, set: { id in
-                        Task { await editor.choosePlot(id) }
-                    })) {
-                        Text("Choose a plot").tag("")
-                        ForEach(editor.plots) { Text($0.label).tag($0.id) }
-                    }.disabled(editor.plots.isEmpty)
-                    if editor.canPreview {
-                        Picker("Version", selection: Binding(get: { editor.source }, set: { id in
-                            Task { await editor.chooseVersion(id) }
-                        })) {
-                            Text("Canonical plot").tag("")
-                            ForEach(editor.versions) { Text($0.label).tag($0.id) }
-                        }
-                        Divider()
-                        if let opened = editor.opened {
-                            PlotOptions(editor: editor, opened: opened)
-                        }
-                        Button("Update Preview") { Task { await editor.updatePreview() } }
-                            .keyboardShortcut(.return, modifiers: [.command])
-                        Button("Save Plot Iteration…") { confirmSave = true }
-                            .disabled(!editor.canSave)
+            canvas
+                .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
+            if showInspector {
+                inspector.frame(minWidth: 280, idealWidth: 340, maxWidth: 440)
+            }
+        }
+        .confirmationDialog("Save a new plot iteration?", isPresented: $confirmSave) {
+            Button("Save Iteration") { Task { await editor.save() } }
+        }
+    }
+
+    private var canvas: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Plot Preview").font(.headline)
+                    if let plot = editor.plots.first(where: { $0.id == editor.plot }) {
+                        Text(plot.label).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
-                .padding(20)
-                .disabled(editor.busy)
-                if editor.busy { ProgressView().controlSize(.small).padding() }
-                if !editor.status.isEmpty {
-                    Text(editor.status).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
+                Spacer(minLength: 8)
+                if editor.busy { ProgressView().controlSize(.small).accessibilityLabel("Updating plot") }
+                Button {
+                    showInspector.toggle()
+                } label: {
+                    Label(showInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
                 }
-            }.frame(minWidth: 300, idealWidth: 350, maxWidth: 450)
+                .labelStyle(.iconOnly)
+                .help(showInspector ? "Hide Inspector" : "Show Inspector")
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 13)
+            .background(.bar)
+            Divider()
             if editor.svg.isEmpty {
-                Text("Select a run and plot to see its preview.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView(
+                    "Select a plot",
+                    systemImage: "chart.xyaxis.line",
+                    description: Text("Choose a run and plot in the inspector.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 SVGPreview(svg: editor.svg)
                     .accessibilityLabel("Plot preview")
-                    .frame(minWidth: 400)
+                    .clipShape(.rect(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary) }
+                    .padding(18)
+            }
+            if !editor.status.isEmpty {
+                Divider()
+                Text(editor.status)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(.bar)
             }
         }
-        .frame(minWidth: 780, minHeight: 500)
-        .confirmationDialog("Save a new plot iteration?", isPresented: $confirmSave) {
-            Button("Save Iteration") { Task { await editor.save() } }
+        .background(Color(nsColor: .underPageBackgroundColor))
+    }
+
+    private var inspector: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HubPaneHeader("Inspector", icon: "slider.horizontal.3")
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    plotSelection
+                    if let opened = editor.opened, editor.canPreview {
+                        Divider()
+                        PlotOptions(editor: editor, opened: opened)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+            if editor.canPreview {
+                Divider()
+                HStack {
+                    Button("Update Preview") { Task { await editor.updatePreview() } }
+                        .keyboardShortcut(.return, modifiers: [.command])
+                    Spacer(minLength: 4)
+                    Button("Save Iteration…") { confirmSave = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!editor.canSave)
+                }
+                .controlSize(.regular)
+                .padding(12)
+            }
+        }
+        .disabled(editor.busy)
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private var plotSelection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Run", selection: Binding(get: { editor.run }, set: { id in
+                Task { await editor.chooseRun(id) }
+            })) {
+                Text("Choose a run").tag("")
+                ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
+            }.disabled(editor.runs.isEmpty)
+            Picker("Plot", selection: Binding(get: { editor.plot }, set: { id in
+                Task { await editor.choosePlot(id) }
+            })) {
+                Text("Choose a plot").tag("")
+                ForEach(editor.plots) { Text($0.label).tag($0.id) }
+            }.disabled(editor.plots.isEmpty)
+            if editor.canPreview {
+                Picker("Version", selection: Binding(get: { editor.source }, set: { id in
+                    Task { await editor.chooseVersion(id) }
+                })) {
+                    Text("Canonical plot").tag("")
+                    ForEach(editor.versions) { Text($0.label).tag($0.id) }
+                }
+            }
+        }
+    }
+}
+
+private enum WorkspaceDestination: String, Hashable {
+    case setup, processing, results, plots, studies, plasmids
+
+    var title: String {
+        switch self {
+        case .setup: "Run Setup"
+        case .processing: "Processing"
+        case .results: "Run Results"
+        case .plots: "Plot Editor"
+        case .studies: "Study Library"
+        case .plasmids: "Plasmid Library"
         }
     }
 }
 
 private struct DesktopWorkspace: View {
     @StateObject private var editor = Editor()
-    @State private var hub = "Run Hub"
-    @State private var experimentTab = "Setup"
-    @State private var runTab = "Edit a plot"
+    @State private var destination: WorkspaceDestination? = .plots
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button("Open Workspace…", action: editor.chooseWorkspace).disabled(editor.busy)
-                if let workspace = editor.workspace {
-                    Text(workspace.lastPathComponent).foregroundStyle(.secondary)
+        NavigationSplitView {
+            List(selection: $destination) {
+                Section("Experiment Hub") {
+                    sidebarItem("Run Setup", icon: "square.grid.3x3", destination: .setup)
+                    sidebarItem("Processing", icon: "waveform.path", destination: .processing)
                 }
-                Spacer()
-                Picker("Hub", selection: $hub) {
-                    Text("Experiment Hub").tag("Experiment Hub")
-                    Text("Run Hub").tag("Run Hub")
-                    Text("Study Hub").tag("Study Hub")
-                    Text("Plasmid Hub").tag("Plasmid Hub")
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
-            }.padding(12)
-            Divider()
-            if hub == "Experiment Hub" {
-                Picker("Experiment workspace", selection: $experimentTab) {
-                    Text("Setup").tag("Setup")
-                    Text("Process").tag("Process")
-                }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
+                Section("Run Hub") {
+                    sidebarItem("Run Results", icon: "tablecells", destination: .results)
+                    sidebarItem("Plot Editor", icon: "chart.xyaxis.line", destination: .plots)
+                }
+                Section("Library") {
+                    sidebarItem("Study Hub", icon: "books.vertical", destination: .studies)
+                    sidebarItem("Plasmid Hub", icon: "point.3.connected.trianglepath.dotted", destination: .plasmids)
+                }
             }
-            if hub == "Run Hub" {
-                Picker("Run workspace", selection: $runTab) {
-                    Text("Results").tag("Results")
-                    Text("Edit a plot").tag("Edit a plot")
-                }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom) {
+                if let workspace = editor.workspace {
+                    Label(workspace.lastPathComponent, systemImage: "folder")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .help(workspace.path)
+                }
             }
+            .navigationSplitViewColumnWidth(min: 168, ideal: 190, max: 240)
+        } detail: {
             ZStack {
+                // Keep the setup draft alive while users visit another destination.
                 SetupWorkspace(workspace: editor.workspace, send: editor.setup)
-                    .opacity(hub == "Experiment Hub" && experimentTab == "Setup" ? 1 : 0)
-                    .allowsHitTesting(hub == "Experiment Hub" && experimentTab == "Setup")
-                    .accessibilityHidden(hub != "Experiment Hub" || experimentTab != "Setup")
-                activeHub
+                    .opacity(destination == .setup && editor.workspace != nil ? 1 : 0)
+                    .allowsHitTesting(destination == .setup && editor.workspace != nil)
+                    .accessibilityHidden(destination != .setup || editor.workspace == nil)
+                if editor.workspace == nil {
+                    welcome
+                } else {
+                    activeHub
+                }
+            }
+            .navigationTitle(destination?.title ?? "Main Hub")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: editor.chooseWorkspace) {
+                        Label("Open Workspace…", systemImage: "folder")
+                    }
+                    .disabled(editor.busy)
+                    .help("Open another experiments workspace")
+                }
             }
         }
-        .frame(minWidth: 780, minHeight: 500)
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 850, minHeight: 510)
         .task { await editor.restoreWorkspace() }
     }
 
+    private func sidebarItem(_ title: String, icon: String, destination: WorkspaceDestination) -> some View {
+        Label(title, systemImage: icon).tag(destination)
+    }
+
+    private var welcome: some View {
+        ContentUnavailableView {
+            Label("Open a workspace", systemImage: "folder")
+        } description: {
+            Text("Choose the experiments folder that contains experiment_data.")
+        } actions: {
+            Button("Open Workspace…", action: editor.chooseWorkspace)
+                .buttonStyle(.borderedProminent)
+                .disabled(editor.busy)
+            if editor.busy {
+                ProgressView().controlSize(.small)
+            }
+            if !editor.status.isEmpty {
+                Text(editor.status).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     @ViewBuilder private var activeHub: some View {
-            switch hub {
-            case "Experiment Hub":
-                if experimentTab == "Process" {
-                    ProcessingWorkspace(workspace: editor.workspace, send: editor.process)
-                }
-            case "Study Hub":
-                CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("studies") }) { item in
-                    VStack(alignment: .leading) {
-                        HStack {
-                            Text(item.title).font(.headline)
-                            Spacer()
-                            Button("Open Markdown") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
-                        }
-                        if let linked = item.runs, !linked.isEmpty {
-                            Menu("Open Linked Run") {
-                                ForEach(linked, id: \.self) { id in
-                                    Button(id) {
-                                        runTab = "Results"
-                                        hub = "Run Hub"
-                                        Task { await editor.chooseRun(id) }
-                                    }.disabled(!editor.runs.contains(id))
-                                }
+        switch destination ?? .plots {
+        case .setup:
+            EmptyView()
+        case .processing:
+            ProcessingWorkspace(workspace: editor.workspace, send: editor.process)
+        case .studies:
+            CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("studies") }) { item in
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text(item.title).font(.headline)
+                        Spacer()
+                        Button("Open Markdown") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
+                    }
+                    if let linked = item.runs, !linked.isEmpty {
+                        Menu("Open Linked Run") {
+                            ForEach(linked, id: \.self) { id in
+                                Button(id) {
+                                    destination = .results
+                                    Task { await editor.chooseRun(id) }
+                                }.disabled(!editor.runs.contains(id))
                             }
                         }
-                        ScrollView {
-                            Text(item.body ?? "").textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }.padding()
-                }
-            case "Plasmid Hub":
-                CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("plasmids") }) { item in
-                    VStack(alignment: .leading) {
-                        Text(item.title).font(.headline)
-                        Text(item.detail).foregroundStyle(.secondary)
-                        HStack {
-                            Button("Open SVG") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
-                            Menu("Resources") {
-                                ForEach(item.links ?? []) { resource in
-                                    Button(resource.label + " · " + URL(fileURLWithPath: resource.path).lastPathComponent) {
-                                        NSWorkspace.shared.open(URL(fileURLWithPath: resource.path))
-                                    }
-                                }
-                            }.disabled(item.links?.isEmpty != false)
-                        }
-                        if let svg = try? String(contentsOfFile: item.path, encoding: .utf8) {
-                            SVGPreview(svg: svg).accessibilityLabel("Plasmid map")
-                        } else {
-                            Text("The indexed SVG could not be read.")
-                        }
-                    }.padding()
-                }
-            default:
-                if runTab == "Results" {
-                    VStack {
-                        Picker("Run", selection: Binding(get: { editor.run }, set: { id in
-                            Task { await editor.chooseRun(id) }
-                        })) {
-                            Text("Choose a run").tag("")
-                            ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
-                        }.padding(.horizontal).disabled(editor.busy)
-                        ResultsBrowser(run: editor.run, send: editor.results).id(editor.run)
                     }
-                } else {
-                    PlotWindow(editor: editor)
-                }
+                    ScrollView {
+                        Text(item.body ?? "").textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }.padding()
             }
+        case .plasmids:
+            CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("plasmids") }) { item in
+                VStack(alignment: .leading) {
+                    Text(item.title).font(.headline)
+                    Text(item.detail).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Open SVG") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
+                        Menu("Resources") {
+                            ForEach(item.links ?? []) { resource in
+                                Button(resource.label + " · " + URL(fileURLWithPath: resource.path).lastPathComponent) {
+                                    NSWorkspace.shared.open(URL(fileURLWithPath: resource.path))
+                                }
+                            }
+                        }.disabled(item.links?.isEmpty != false)
+                    }
+                    if let svg = try? String(contentsOfFile: item.path, encoding: .utf8) {
+                        SVGPreview(svg: svg).accessibilityLabel("Plasmid map")
+                    } else {
+                        Text("The indexed SVG could not be read.")
+                    }
+                }.padding()
+            }
+        case .results:
+            VStack(spacing: 0) {
+                HStack {
+                    Picker("Run", selection: Binding(get: { editor.run }, set: { id in
+                        Task { await editor.chooseRun(id) }
+                    })) {
+                        Text("Choose a run").tag("")
+                        ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
+                    }
+                    .disabled(editor.busy)
+                    .frame(maxWidth: 455)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(.bar)
+                Divider()
+                ResultsBrowser(run: editor.run, send: editor.results).id(editor.run)
+            }
+        case .plots:
+            PlotWindow(editor: editor)
+        }
     }
 }
 
@@ -788,6 +947,7 @@ struct MainHubDesktop: App {
         Window("Main Hub", id: "main") {
             DesktopWorkspace()
         }
-        .defaultSize(width: 1150, height: 720)
+        .windowToolbarStyle(.unified)
+        .defaultSize(width: 1280, height: 780)
     }
 }

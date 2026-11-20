@@ -59,9 +59,14 @@ struct ProcessingWorkspace: View {
     var body: some View {
         HSplitView {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Process a Run").font(.headline)
-                    Button("Refresh Runs") { Task { await perform { try await refreshRuns() } } }
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("Execution Plan").font(.title2.weight(.semibold))
+                        Spacer()
+                        Button { Task { await perform { try await refreshRuns() } } } label: {
+                            Label("Refresh Runs", systemImage: "arrow.clockwise")
+                        }.labelStyle(.iconOnly).help("Refresh runs")
+                    }
                     Picker("Run", selection: $run) {
                         Text("Choose a run").tag("")
                         ForEach(runs, id: \.self) { Text($0).tag($0) }
@@ -88,42 +93,51 @@ struct ProcessingWorkspace: View {
                         Text(stages.joined(separator: " → ")).font(.caption)
                     }
                     if let reason = plan.reason { Text(reason) }
-                    Button("Queue Run…") { confirm = true }.disabled(plan.token == nil)
+                    Button("Queue Run…") { confirm = true }
+                        .buttonStyle(.borderedProminent).disabled(plan.token == nil)
                 }
-                .padding()
+                .padding(20)
                 .disabled(busy || workspace == nil)
                 if busy { ProgressView().controlSize(.small) }
                 if !status.isEmpty { Text(status).padding(.horizontal) }
             }.frame(minWidth: 320, idealWidth: 375)
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Attempt History").font(.headline)
-                HStack {
-                    TextField("Search attempts", text: $query).onSubmit { Task { await perform { try await refreshJobs() } } }
-                    Button("Refresh") { Task { await perform { try await refreshJobs() } } }
-                }.disabled(busy || workspace == nil)
-                Picker("Attempt", selection: $job) {
-                    Text("Choose an attempt").tag("")
-                    ForEach(jobs) { attempt in
-                        Text("\(attempt.id) · \(attempt.run) · \(attempt.status)").tag(attempt.id)
-                    }
-                }
-                if let selected = jobs.first(where: { $0.id == job }) {
-                    ProgressView(value: Double(selected.progress), total: 100)
-                    Text(selected.stage.map { "\(selected.status) · \($0)" } ?? selected.status)
-                    Button("Cancel Job") {
-                        Task {
-                            await perform {
-                                _ = try await send(ProcessingRequest(action: "cancel", job: job))
-                                try await refreshJobs()
-                            }
+            VStack(alignment: .leading, spacing: 0) {
+                HubPaneHeader("Attempt History", icon: "clock.arrow.circlepath")
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        TextField("Search attempts", text: $query).onSubmit { Task { await perform { try await refreshJobs() } } }
+                        Button { Task { await perform { try await refreshJobs() } } } label: {
+                            Label("Refresh Attempts", systemImage: "arrow.clockwise")
+                        }.labelStyle(.iconOnly).help("Refresh attempts")
+                    }.disabled(busy || workspace == nil)
+                    Picker("Attempt", selection: $job) {
+                        Text("Choose an attempt").tag("")
+                        ForEach(jobs) { attempt in
+                            Text("\(attempt.id) · \(attempt.run) · \(attempt.status)").tag(attempt.id)
                         }
-                    }.disabled(busy || ["succeeded", "failed", "canceled"].contains(selected.status))
+                    }
+                    if let selected = jobs.first(where: { $0.id == job }) {
+                        ProgressView(value: Double(selected.progress), total: 100)
+                        Text(selected.stage.map { "\(selected.status) · \($0)" } ?? selected.status)
+                        Button("Cancel Job") {
+                            Task {
+                                await perform {
+                                    _ = try await send(ProcessingRequest(action: "cancel", job: job))
+                                    try await refreshJobs()
+                                }
+                            }
+                        }.disabled(busy || ["succeeded", "failed", "canceled"].contains(selected.status))
+                    }
+                    ScrollView {
+                        Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                    }
+                    .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8))
                 }
-                ScrollView {
-                    Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }.padding().frame(minWidth: 330)
+                .padding(16)
+            }.frame(minWidth: 330)
         }
         .task(id: workspace) {
             runs = []

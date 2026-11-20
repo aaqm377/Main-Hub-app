@@ -92,20 +92,40 @@ struct SetupWorkspace: View {
 
     var body: some View {
         HSplitView {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Setup Stages").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.bottom, 5)
                 ForEach(["Start", "Conditions", "Plate layout", "Configuration", "Review & save"], id: \.self) { label in
                     Button { stage = label } label: {
-                        Text(label).frame(maxWidth: .infinity, alignment: .leading).padding(5)
+                        Label(label, systemImage: stage == label ? "circle.inset.filled" : "circle")
+                            .fontWeight(stage == label ? .semibold : .regular)
+                            .foregroundStyle(stage == label ? Color.accentColor : Color.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(
+                                stage == label ? Color.accentColor.opacity(0.12) : .clear,
+                                in: .rect(cornerRadius: 7)
+                            )
+                            .contentShape(.rect)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(stage == label ? .accentColor : .secondary)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(stage == label ? .isSelected : [])
                     .disabled(label != "Start" && draft.name == nil)
                 }
                 Spacer()
-            }.padding().frame(width: 170)
+            }
+            .padding(12)
+            .frame(width: 168)
+            .background(Color(nsColor: .controlBackgroundColor))
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let name = draft.name { Text(name).font(.headline) }
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(stage).font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        if let name = draft.name {
+                            Text(name).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
                     if workspace == nil {
                         Text("Open an experiments workspace first.")
                     } else {
@@ -117,7 +137,7 @@ struct SetupWorkspace: View {
                         default: start
                         }
                     }
-                }.disabled(busy).frame(maxWidth: .infinity, alignment: .leading).padding()
+                }.disabled(busy).frame(maxWidth: .infinity, alignment: .leading).padding(22)
                 if busy { ProgressView().controlSize(.small) }
                 if !status.isEmpty {
                     Text(status).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
@@ -180,7 +200,7 @@ struct SetupWorkspace: View {
                         stage = "Conditions"
                     }
                 }
-            }.disabled(mode == "clone" && source.isEmpty)
+            }.buttonStyle(.borderedProminent).disabled(mode == "clone" && source.isEmpty)
         }.textFieldStyle(.roundedBorder)
     }
 
@@ -333,7 +353,8 @@ struct SetupWorkspace: View {
                     }
                 }
             }
-            Button("Save Experiment Setup…") { confirm = true }.disabled(preview.token == nil)
+            Button("Save Experiment Setup…") { confirm = true }
+                .buttonStyle(.borderedProminent).disabled(preview.token == nil)
         }
     }
 

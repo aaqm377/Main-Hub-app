@@ -33,32 +33,48 @@ struct CatalogBrowser<Detail: View>: View {
 
     var body: some View {
         HSplitView {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    TextField("Search", text: $search).textFieldStyle(.roundedBorder)
-                    Button("Refresh") { Task { await refresh() } }.disabled(workspace == nil || busy)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                            TextField("Search", text: $search).textFieldStyle(.plain)
+                        }
+                        .padding(7)
+                        .background(.quaternary, in: .rect(cornerRadius: 7))
+                        Button { Task { await refresh() } } label: {
+                            Label("Refresh Catalog", systemImage: "arrow.clockwise")
+                        }.labelStyle(.iconOnly).help("Refresh catalog").disabled(workspace == nil || busy)
+                    }
+                    Picker("Category", selection: $group) {
+                        Text("All categories").tag("")
+                        ForEach(Array(Set(items.map(\.group))).sorted(), id: \.self) { Text($0).tag($0) }
+                    }
+                    if busy { ProgressView().controlSize(.small) }
+                    if !error.isEmpty { Text(error).foregroundStyle(.red) }
                 }
-                Picker("Category", selection: $group) {
-                    Text("All categories").tag("")
-                    ForEach(Array(Set(items.map(\.group))).sorted(), id: \.self) { Text($0).tag($0) }
-                }
-                if busy { ProgressView().controlSize(.small) }
-                if !error.isEmpty { Text(error).foregroundStyle(.red) }
+                .padding(12)
+                .background(.bar)
+                Divider()
                 List(filtered, selection: $selection) { item in
-                    VStack(alignment: .leading) {
-                        Text(item.title)
-                        Text(item.detail).font(.caption).foregroundStyle(.secondary)
-                    }.tag(item.id)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title).fontWeight(.medium)
+                        Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    .padding(.vertical, 4)
+                    .tag(item.id)
                 }
+                .listStyle(.inset)
             }
-            .padding(12)
-            .frame(minWidth: 290, idealWidth: 340)
+            .frame(minWidth: 235, idealWidth: 285, maxWidth: 375)
 
             if let item = filtered.first(where: { $0.id == selection }) {
                 detail(item).id(item.id).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Text(workspace == nil ? "Open an experiments workspace first." : "Select an item to view it.")
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView(
+                    filtered.isEmpty && !search.isEmpty ? "No matches" : "Select an item",
+                    systemImage: "rectangle.split.2x1"
+                ).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: workspace) { await refresh() }
