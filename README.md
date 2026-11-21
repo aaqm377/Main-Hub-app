@@ -36,9 +36,13 @@ local edits across imports and stores them in
 
 - **Details** shows the workbook fields and source row. **New Record** and
   **Actions → Edit Record** add or update entries.
-- **Roadmap** shows upstream inputs, downstream records, and related
-  colony PCRs, projects, and freezer stocks. Click a record ID to follow it.
-  **Actions → Link Record** selects an existing record for a relationship.
+- **Roadmap** offers three clickable flowcharts for each record. **Stage
+  columns** groups the lineage by experimental stage. **Focus view** shows
+  direct upstream and downstream links. **Branch lanes** shows the paths
+  that converge on or diverge from the current record. Click a node to open
+  its record and use **Back** to retrace your path. The app remembers your
+  layout choice. **Related records** links to projects, colony PCRs, and
+  freezer stocks. **Actions → Link Record** adds a relationship.
 - **SVG** opens the original indexed diagram for linked plasmids or
   assemblies. **Unresolved links only** filters for references that need
   review.

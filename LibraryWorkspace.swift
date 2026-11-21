@@ -139,6 +139,8 @@ struct LibraryWorkspace: View {
     @State private var category = ""
     @State private var unresolvedOnly = false
     @State private var mode = Page.details
+    @AppStorage("MainHubLibraryRoadmapLayout") private var roadmapLayout = LibraryRoadmapLayout.stages
+    @State private var roadmapHistory: [RoadmapVisit] = []
     @State private var modal: Modal?
     @State private var notice = ""
     @State private var error = ""
@@ -165,6 +167,13 @@ struct LibraryWorkspace: View {
     private struct SelectionKey: Equatable {
         let id: String?
         let revision: Int?
+    }
+
+    private struct RoadmapVisit {
+        let id: String
+        let query: String
+        let category: String
+        let unresolvedOnly: Bool
     }
 
     var body: some View {
@@ -241,7 +250,7 @@ struct LibraryWorkspace: View {
             }
             .padding(12)
             Divider()
-            List(visibleItems, selection: $selection) { item in
+            List(visibleItems, selection: inventorySelection) { item in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(item.code).fontWeight(.semibold)
@@ -259,6 +268,15 @@ struct LibraryWorkspace: View {
                 }
                 .padding(.vertical, 3).tag(item.id)
             }.listStyle(.inset)
+        }
+    }
+
+    private var inventorySelection: Binding<String?> {
+        Binding {
+            selection
+        } set: { id in
+            if id != selection { roadmapHistory.removeAll() }
+            selection = id
         }
     }
 
@@ -295,7 +313,9 @@ struct LibraryWorkspace: View {
             switch mode {
             case .details: fields(record)
             case .roadmap:
-                LibraryRoadmap(record: record, open: selectRecord)
+                LibraryRoadmap(record: record, items: catalog?.items ?? [], layout: $roadmapLayout,
+                               back: roadmapHistory.isEmpty ? nil : goBackInRoadmap,
+                               open: openFromRoadmap)
             case .svg:
                 if let diagram = record.diagram {
                     PlasmidDetail(item: diagram).id(diagram.id)
@@ -378,6 +398,27 @@ struct LibraryWorkspace: View {
         selection = id
     }
 
+    private func openFromRoadmap(_ id: String) {
+        guard let selection, selection != id, catalog?.items?.contains(where: { $0.id == id }) == true else {
+            return
+        }
+        roadmapHistory.append(RoadmapVisit(id: selection, query: query, category: category,
+                                            unresolvedOnly: unresolvedOnly))
+        selectRecord(id)
+    }
+
+    private func goBackInRoadmap() {
+        while let visit = roadmapHistory.popLast() {
+            if catalog?.items?.contains(where: { $0.id == visit.id }) == true {
+                query = visit.query
+                category = visit.category
+                unresolvedOnly = visit.unresolvedOnly
+                selectRecord(visit.id)
+                return
+            }
+        }
+    }
+
     @MainActor private func reload() async throws {
         catalog = try await send(LibraryRequest(action: "catalog"))
         if let id = selection, catalog?.items?.contains(where: { $0.id == id }) != true { selection = nil }
@@ -454,73 +495,5 @@ struct LibraryWorkspace: View {
         defer { busy = false }
         do { try await work() }
         catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-    }
-}
-
-private struct LibraryRoadmap: View {
-    let record: LibraryDetail
-    let open: (String) -> Void
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 12) {
-                    direction("Upstream", icon: "arrow.up", tiers: record.upstream)
-                    direction("Downstream", icon: "arrow.down", tiers: record.downstream)
-                }
-                if !record.related.isEmpty {
-                    Text("Related records").font(.headline)
-                    ForEach(record.related) { link in linkRow(link) }
-                }
-                if !record.issues.isEmpty {
-                    Label("\(record.issues.count) unresolved references in Details", systemImage: "exclamationmark.circle")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        }
-    }
-
-    private func direction(_ title: String, icon: String, tiers: [LibraryDetail.Tier]) -> some View {
-        LazyVStack(alignment: .leading, spacing: 9) {
-            Label(title, systemImage: icon).font(.headline)
-            if tiers.isEmpty {
-                Text("No recorded lineage").font(.callout).foregroundStyle(.secondary)
-            }
-            ForEach(tiers) { tier in
-                if tier.depth > 1 {
-                    Text("\(tier.depth) links away").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                }
-                ForEach(tier.links) { link in linkRow(link) }
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func linkRow(_ link: LibraryDetail.Link) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) { endpoint(link.source, title: link.sourceTitle)
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                    endpoint(link.target, title: link.targetTitle)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    endpoint(link.source, title: link.sourceTitle)
-                    Image(systemName: "arrow.down").foregroundStyle(.secondary)
-                    endpoint(link.target, title: link.targetTitle)
-                }
-            }.font(.callout.monospaced())
-            Text(link.label).font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 6))
-        .help(link.origin + " · " + link.field)
-    }
-
-    @ViewBuilder private func endpoint(_ id: String, title: String) -> some View {
-        if id == record.id {
-            Text(title).fontWeight(.semibold)
-        } else {
-            Button(title) { open(id) }.buttonStyle(.link)
-        }
     }
 }
