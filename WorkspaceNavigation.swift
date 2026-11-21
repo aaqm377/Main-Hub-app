@@ -5,6 +5,7 @@ enum WorkspaceHub: String, CaseIterable {
     case run = "Run Hub"
     case study = "Study Hub"
     case plasmid = "Plasmid Hub"
+    case library = "Library Hub"
 
     var icon: String {
         switch self {
@@ -12,6 +13,7 @@ enum WorkspaceHub: String, CaseIterable {
         case .run: "chart.xyaxis.line"
         case .study: "books.vertical"
         case .plasmid: "circle.hexagongrid"
+        case .library: "tray.full"
         }
     }
 
@@ -21,6 +23,7 @@ enum WorkspaceHub: String, CaseIterable {
         case .run: "Browse run results and edit plots"
         case .study: "Read family dossiers and syntheses"
         case .plasmid: "Browse plasmid maps and resources"
+        case .library: "Track catalog records and trace their lineage"
         }
     }
 
@@ -30,6 +33,7 @@ enum WorkspaceHub: String, CaseIterable {
         case .run: .teal
         case .study: .indigo
         case .plasmid: .green
+        case .library: .orange
         }
     }
 }

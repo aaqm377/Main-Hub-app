@@ -67,6 +67,7 @@ private struct Request: Encodable {
     var processing: ProcessingRequest? = nil
     var results: ResultsRequest? = nil
     var record: ExperimentRecordRequest? = nil
+    var library: LibraryRequest? = nil
     var query: String? = nil
 }
 
@@ -228,6 +229,11 @@ private final class Editor: ObservableObject {
     func catalog(_ action: String) async throws -> [CatalogItem] {
         guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
         return try await engine.request(Request(action: action))
+    }
+
+    func library(_ request: LibraryRequest) async throws -> LibraryReply {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: "library", library: request))
     }
 
     func studyMarkdown(_ path: String) async throws -> String {
@@ -1193,6 +1199,8 @@ private struct DesktopWorkspace: View {
             CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("plasmids") }) { item in
                 PlasmidDetail(item: item)
             }
+        case .library:
+            LibraryWorkspace(send: editor.library)
         case .run:
             switch runPage {
             case .results:

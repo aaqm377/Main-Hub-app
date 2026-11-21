@@ -40,6 +40,7 @@ from processing_engine import ProcessingSession
 from results_engine import ResultsSession
 from record_engine import RecordSession
 from markdown_preview import render_markdown_preview
+from library_engine import LibrarySession
 
 VISIBLE_FIELDS = {
     section: tuple({"id": field, "label": LABELS.get(field, field.replace("_", " ").capitalize())}
@@ -56,9 +57,12 @@ class Session:
         self.processing = ProcessingSession(WORKSPACE)
         self.results = ResultsSession(WORKSPACE)
         self.records = RecordSession(WORKSPACE)
+        self.library = LibrarySession(WORKSPACE)
 
     def handle(self, request):
         action = request["action"]
+        if action == "library":
+            return self.library.handle(request["library"])
         if action == "setup":
             return self.setup.handle(request["setup"])
         if action == "process":

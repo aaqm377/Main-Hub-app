@@ -27,6 +27,26 @@ Choose the experiments checkout with **Open Workspace** when opening the app
 for the first time. Select the folder containing `experiment_data/` and the
 Pixi environment. The app remembers the selected workspace.
 
+## Library Hub
+
+Open **Library Hub** from Home or the sidebar. **Import Workbook** reads the
+freezer workbook's catalog tabs and previews the merge. The library retains
+local edits across imports and stores them in
+`experiments/.main_hub_library/library.sqlite3`.
+
+- **Details** shows the workbook fields and source row. **New Record** and
+  **Actions → Edit Record** add or update entries.
+- **Roadmap** shows upstream inputs, downstream records, and related
+  colony PCRs, projects, and freezer stocks. Click a record ID to follow it.
+  **Actions → Link Record** selects an existing record for a relationship.
+- **SVG** opens the original indexed diagram for linked plasmids or
+  assemblies. **Unresolved links only** filters for references that need
+  review.
+- **Actions → Copy Excel Row** copies one tab-delimited row in the target
+  sheet's column order. **Export Record as CSV** and **Export Catalog Sheet
+  as CSV** include headers. Use the displayed worksheet name to paste or
+  import the values manually.
+
 ## Test
 
 ```sh
