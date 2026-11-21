@@ -14,7 +14,7 @@ struct ExperimentRecordRequest: Encodable {
     var caption: String?
 }
 
-struct ExperimentRecordChanges: Encodable {
+struct ExperimentRecordChanges: Encodable, Equatable {
     var texts: [String: String] = [:]
     var entries: [String: [ExperimentRecordEntry]] = [:]
 
@@ -91,6 +91,7 @@ struct ExperimentRecordReply: Decodable {
     let entry: ExperimentRecordEntry?
     let review: ExperimentRecordReview?
     let message: String?
+    let html: String?
 }
 
 private enum RecordPage: String, CaseIterable {
@@ -119,6 +120,26 @@ struct ExperimentRecordWorkspace: View {
     @State private var busy = false
     @State private var error = ""
     @State private var message = ""
+    @State private var previewHTML: String?
+    @State private var previewError: String?
+
+    private struct MarkdownDraft: Equatable {
+        let revision: String
+        let changes: ExperimentRecordChanges
+    }
+
+    private var markdownDraft: MarkdownDraft? {
+        guard active, let document else { return nil }
+        return MarkdownDraft(revision: document.revision, changes: changes)
+    }
+
+    private var previewSection: String {
+        switch page {
+        case .narrative: narrativeSection
+        case .entries: entrySection
+        case .evidence: "Curated evidence"
+        }
+    }
 
     private var changes: ExperimentRecordChanges {
         guard let document else { return ExperimentRecordChanges() }
@@ -140,17 +161,21 @@ struct ExperimentRecordWorkspace: View {
             } else if let document {
                 header(document)
                 Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        switch page {
-                        case .narrative: narrativeEditor(document)
-                        case .entries: entryEditor(document)
-                        case .evidence: evidenceEditor(document)
+                HSplitView {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            switch page {
+                            case .narrative: narrativeEditor(document)
+                            case .entries: entryEditor(document)
+                            case .evidence: evidenceEditor(document)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(18)
+                        .disabled(busy)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(18)
-                    .disabled(busy)
+                    .frame(minWidth: 310, idealWidth: 410)
+                    previewPane.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
                 }
                 Divider()
                 saveBar(document)
@@ -171,10 +196,47 @@ struct ExperimentRecordWorkspace: View {
                 await perform { installReply(try await send(request("load"))) }
             }
         }
+        .task(id: markdownDraft) {
+            if let draft = markdownDraft { await updateMarkdownPreview(draft) }
+        }
         .sheet(item: $review) { report in
             ExperimentRecordReviewSheet(report: report, busy: busy, error: error) {
                 save(token: report.token)
             }
+        }
+    }
+
+    private var previewPane: some View {
+        VStack(spacing: 0) {
+            HubPaneHeader("Live Record Preview", icon: "doc.richtext")
+            Divider()
+            if let previewError {
+                Text(previewError).font(.caption).foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            }
+            if let previewHTML {
+                MarkdownPreview(html: previewHTML, section: previewSection)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if previewError == nil {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Spacer()
+            }
+        }
+    }
+
+    private func updateMarkdownPreview(_ draft: MarkdownDraft) async {
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            try Task.checkCancellation()
+            let input = ExperimentRecordRequest(action: "markdown_preview", run: run,
+                                                revision: draft.revision, changes: draft.changes)
+            let result = try await send(input)
+            guard !Task.isCancelled else { return }
+            previewHTML = result.html
+            previewError = nil
+        } catch {
+            if !Task.isCancelled { previewError = error.localizedDescription }
         }
     }
 

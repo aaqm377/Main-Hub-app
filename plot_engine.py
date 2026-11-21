@@ -39,6 +39,7 @@ from setup_engine import SetupSession
 from processing_engine import ProcessingSession
 from results_engine import ResultsSession
 from record_engine import RecordSession
+from markdown_preview import render_markdown_preview
 
 VISIBLE_FIELDS = {
     section: tuple({"id": field, "label": LABELS.get(field, field.replace("_", " ").capitalize())}
@@ -108,13 +109,22 @@ class Session:
                         "detail": "Current source" if item.source_is_current else "Stale source",
                         "runs": item.source.run_ids} for item in self.family_studies(dossiers)]
             return families + snapshots + studies
+        if action == "study_markdown":
+            path = Path(request["source"]).resolve()
+            if path.suffix != ".md" or not path.is_relative_to(WORKSPACE / "docs/experiments"):
+                raise ValueError("Choose a Markdown document from Study Hub.")
+            return render_markdown_preview(path.read_text(encoding="utf-8"), path, WORKSPACE)
         run = self.runs[request["run"]]
         if not run.path.is_dir() or run.path.is_symlink():
             raise ValueError("This run moved. Refresh the experiment list.")
         if action == "results":
             return self.results.handle(describe_run(run.path), request["results"])
         if action == "record":
-            return self.records.handle(run.path, request["record"])
+            result = self.records.handle(run.path, request["record"])
+            if request["record"]["action"] == "markdown_preview":
+                result = {"html": render_markdown_preview(
+                    result["markdown"], result["canonicalPath"], WORKSPACE)}
+            return result
         if action == "plots":
             return [{"id": plot.id, "label": plot.label} for plot in list_editable_plot_recipes(run)]
 

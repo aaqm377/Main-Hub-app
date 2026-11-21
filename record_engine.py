@@ -28,6 +28,7 @@ from functions.experiment_records.record_editor import (
     merge_conclusion_evidence,
     new_record_entry,
     plan_record_update,
+    render_record_update,
     write_record_update,
 )
 
@@ -134,17 +135,22 @@ class RecordSession:
         if action == "new_entry":
             entry = new_record_entry(request["section"], tuple(request["existingIDs"]))
             return {"entry": _encode_entry(entry, figures)}
-        if action == "review":
-            self.review = None
+        if action in {"markdown_preview", "review"}:
+            if action == "review":
+                self.review = None
             changes = request["changes"]
             texts = changes.get("texts", {})
             sections = {
                 section: tuple(_decode_entry(section, entry, figures) for entry in entries)
                 for section, entries in changes.get("entries", {}).items()
             }
+            update = RecordUpdate(text_by_section=texts, entries_by_section=sections)
+            if action == "markdown_preview":
+                candidate = render_record_update(record, update, validate_entries=False)
+                return {"markdown": candidate, "canonicalPath": record.canonical_note_path}
             if not texts and not sections:
                 return {"review": {"changed": False, "token": None, "diff": "", "issues": []}}
-            plan = plan_record_update(record, RecordUpdate(text_by_section=texts, entries_by_section=sections))
+            plan = plan_record_update(record, update)
             token = uuid4().hex if plan.changed and plan.valid else None
             if token:
                 self.review = (run_path, revision, token, plan)

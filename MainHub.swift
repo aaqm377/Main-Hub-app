@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import WebKit
 
 private struct Choice: Codable, Identifiable {
     let id: String
@@ -119,6 +118,7 @@ private actor PlotEngine {
     }
 
     func request<Value: Decodable & Sendable>(_ request: Request) throws -> Value {
+        try Task.checkCancellation()
         var data = try JSONEncoder().encode(request)
         data.append(10)
         guard process.isRunning else {
@@ -155,11 +155,15 @@ private final class Editor: ObservableObject {
     @Published private(set) var redoStack: [PlotFields] = []
     @Published var svg = ""
     @Published var busy = false
+    @Published private(set) var renderingPreview = false
     @Published var status = ""
     @Published var workspace: URL?
     private var engine: PlotEngine?
     private var revision = ""
     private var reviewed: Preview?
+    private var autoPreviewTask: Task<Void, Never>?
+    private var previewGeneration = 0
+    private var needsPreview = false
 
     var canSave: Bool { reviewed?.token != nil && reviewed?.fields == fields }
     var canPreview: Bool { !revision.isEmpty }
@@ -226,6 +230,11 @@ private final class Editor: ObservableObject {
         return try await engine.request(Request(action: action))
     }
 
+    func studyMarkdown(_ path: String) async throws -> String {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: "study_markdown", source: path))
+    }
+
     func lifecycle() async throws -> WorkspaceLifecycle {
         guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
         return try await engine.request(Request(action: "lifecycle", run: run))
@@ -275,7 +284,7 @@ private final class Editor: ObservableObject {
 
     func chooseVersion(_ id: String) async {
         await perform {
-            reviewed = nil
+            invalidatePreview()
             revision = ""
             svg = ""
             source = id
@@ -297,18 +306,70 @@ private final class Editor: ObservableObject {
         revision = result.revision
     }
 
-    func updatePreview(action: String = "preview", changes: [String: String]? = nil) async {
+    func updatePreview(action: String, changes: [String: String]? = nil) async {
         await perform {
             guard let engine, canPreview else { return }
-            reviewed = nil
-            let result: Preview = try await engine.request(
-                Request(action: action, run: run, plot: plot, source: source.isEmpty ? nil : source,
-                        revision: revision, fields: fields, changes: changes))
-            replaceFields(result.fields)
-            svg = result.svg
-            overrideText = result.override
-            reviewed = result
-            status = result.warnings.joined(separator: "\n")
+            invalidatePreview()
+            let result: Preview = try await engine.request(previewRequest(action: action, changes: changes))
+            replaceFields(result.fields, render: false)
+            acceptPreview(result)
+        }
+    }
+
+    private func previewRequest(action: String, changes: [String: String]? = nil) -> Request {
+        Request(action: action, run: run, plot: plot, source: source.isEmpty ? nil : source,
+                revision: revision, fields: fields, changes: changes)
+    }
+
+    private func acceptPreview(_ result: Preview) {
+        svg = result.svg
+        overrideText = result.override
+        reviewed = result
+        status = result.warnings.joined(separator: "\n")
+    }
+
+    private func markPreviewOutdated() {
+        previewGeneration += 1
+        reviewed = nil
+        needsPreview = true
+        schedulePreview()
+    }
+
+    private func invalidatePreview() {
+        previewGeneration += 1
+        reviewed = nil
+        needsPreview = false
+        autoPreviewTask?.cancel()
+        autoPreviewTask = nil
+    }
+
+    private func schedulePreview() {
+        autoPreviewTask?.cancel()
+        autoPreviewTask = nil
+        guard canPreview, needsPreview, !busy, !renderingPreview else { return }
+        autoPreviewTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            await self?.renderPendingPreview()
+        }
+    }
+
+    private func renderPendingPreview() async {
+        autoPreviewTask = nil
+        guard let engine, canPreview, needsPreview, !busy, !renderingPreview else { return }
+        let generation = previewGeneration
+        needsPreview = false
+        renderingPreview = true
+        defer {
+            renderingPreview = false
+            schedulePreview()
+        }
+        do {
+            let result: Preview = try await engine.request(previewRequest(action: "preview"))
+            if generation == previewGeneration { acceptPreview(result) }
+        } catch {
+            if generation == previewGeneration { status = error.localizedDescription }
         }
     }
 
@@ -331,24 +392,27 @@ private final class Editor: ObservableObject {
         replaceFields(updated)
     }
 
-    private func replaceFields(_ updated: PlotFields) {
+    private func replaceFields(_ updated: PlotFields, render: Bool = true) {
         guard updated != fields else { return }
         undoStack.append(fields)
         if undoStack.count > 50 { undoStack.removeFirst() }
         redoStack = []
         fields = updated
+        if render { markPreviewOutdated() }
     }
 
     func undo() {
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(fields)
         fields = previous
+        markPreviewOutdated()
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(fields)
         fields = next
+        markPreviewOutdated()
     }
 
     func reset(_ section: String) {
@@ -375,6 +439,7 @@ private final class Editor: ObservableObject {
     }
 
     private func clearPlot() {
+        invalidatePreview()
         plot = ""
         source = ""
         versions = []
@@ -385,49 +450,18 @@ private final class Editor: ObservableObject {
         redoStack = []
         svg = ""
         revision = ""
-        reviewed = nil
     }
 
     private func perform(_ work: () async throws -> Void) async {
         guard !busy else { return }
         busy = true
         status = ""
-        defer { busy = false }
+        defer {
+            busy = false
+            schedulePreview()
+        }
         do { try await work() }
         catch { status = error.localizedDescription }
-    }
-}
-
-private struct SVGPreview: NSViewRepresentable {
-    let svg: String
-
-    final class Coordinator {
-        var lastSVG = ""
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
-        return WKWebView(frame: .zero, configuration: config)
-    }
-
-    func updateNSView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.lastSVG != svg else { return }
-        context.coordinator.lastSVG = svg
-        let encoded = Data(svg.utf8).base64EncodedString()
-        view.loadHTMLString("""
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
-            <style>
-            body{display:grid;place-items:center;grid-template: minmax(0,1fr) / minmax(0,1fr);
-                 margin:0;padding:16px;box-sizing:border-box;height:100vh;background:#f1f2f5}
-            img{display:block;width:auto;height:auto;max-width:100%;max-height:100%;
-                background:white;border-radius:6px;box-shadow:0 1px 6px rgb(0 0 0 / 18%)}
-            @media(prefers-color-scheme:dark){body{background:#252629}}
-            </style>
-            <img alt="Plot preview" src="data:image/svg+xml;base64,\(encoded)">
-            """, baseURL: nil)
     }
 }
 
@@ -701,7 +735,9 @@ private struct PlotWindow: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if editor.busy { ProgressView().controlSize(.small).accessibilityLabel("Updating plot") }
+                if editor.busy || editor.renderingPreview {
+                    ProgressView().controlSize(.small).accessibilityLabel("Updating plot")
+                }
                 Button {
                     showInspector.toggle()
                 } label: {
@@ -760,8 +796,8 @@ private struct PlotWindow: View {
             if editor.canPreview {
                 Divider()
                 HStack {
-                    Button("Update Preview") { Task { await editor.updatePreview() } }
-                        .keyboardShortcut(.return, modifiers: [.command])
+                    Text("Preview updates automatically")
+                        .font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Button("Save Iteration…") { confirmSave = true }
                         .buttonStyle(.borderedProminent)
@@ -1150,33 +1186,12 @@ private struct DesktopWorkspace: View {
                             }
                         }
                     }
-                    ScrollView {
-                        Text(item.body ?? "").textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    StudyMarkdownPreview(path: item.path, source: item.body, load: editor.studyMarkdown)
                 }.padding()
             }
         case .plasmid:
             CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("plasmids") }) { item in
-                VStack(alignment: .leading) {
-                    Text(item.title).font(.headline)
-                    Text(item.detail).foregroundStyle(.secondary)
-                    HStack {
-                        Button("Open SVG") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
-                        Menu("Resources") {
-                            ForEach(item.links ?? []) { resource in
-                                Button(resource.label + " · " + URL(fileURLWithPath: resource.path).lastPathComponent) {
-                                    NSWorkspace.shared.open(URL(fileURLWithPath: resource.path))
-                                }
-                            }
-                        }.disabled(item.links?.isEmpty != false)
-                    }
-                    if let svg = try? String(contentsOfFile: item.path, encoding: .utf8) {
-                        SVGPreview(svg: svg).accessibilityLabel("Plasmid map")
-                    } else {
-                        Text("The indexed SVG could not be read.")
-                    }
-                }.padding()
+                PlasmidDetail(item: item)
             }
         case .run:
             switch runPage {
