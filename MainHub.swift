@@ -829,9 +829,8 @@ private struct PlotWindow: View {
                 Picker("Version", selection: Binding(get: { editor.source }, set: { id in
                     Task { await editor.chooseVersion(id) }
                 })) {
-                    Text("Canonical plot").tag("")
                     ForEach(editor.versions) { Text($0.label).tag($0.id) }
-                }
+                }.pickerStyle(.menu)
             }
         }
     }

@@ -144,7 +144,8 @@ class Session:
             return saved.iteration
 
         sources = list_plot_editor_recreation_sources(run, plot)
-        versions = [{"id": source.id, "label": source.label} for source in sources if source.reusable]
+        versions = [{"id": "", "label": f"v0 · {plot.title}"}]
+        versions.extend({"id": source.id, "label": source.label} for source in sources if source.reusable)
         if action not in {"open", "preview", "apply_override", "apply_gradient", "apply_batch"}:
             raise ValueError(f"Unknown action: {action}")
         self.preview = None
