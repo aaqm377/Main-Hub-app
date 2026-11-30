@@ -4,6 +4,9 @@ This checkout contains the native Main Hub app and its Python bridge. It uses
 the sibling experiments checkout for run records, pipeline code, and the locked
 Pixi hub environment.
 
+See the [portable setup README](docs/portable-setup/README.md) to reproduce
+the app, organize a new workspace, and adapt it to an existing data system.
+
 ```text
 dunlop_lab_personal/
 ├── experiments/
