@@ -389,14 +389,11 @@ struct SetupWorkspace: View {
         return VStack(alignment: .leading) {
             Text("Condition plan").font(.headline)
             if editable {
-                ConditionPlanTable(columns: catalog.conditionColumns ?? [], rows: $rows)
-                    .id(draft.name)
-                HStack {
-                    Button("Add Condition Row") { rows.append([:]) }
+                ConditionPlanTable(columns: catalog.conditionColumns ?? [], rows: $rows) {
                     Button("Save Condition Plan") { saveConditions() }
                     Button("Export Markdown…") { saveConditions(export: .plainText) }
                     Button("Export CSV…") { saveConditions(export: .commaSeparatedText) }
-                }
+                }.id(draft.name)
             } else {
                 ScrollView(.horizontal) {
                     Grid(alignment: .leading) {

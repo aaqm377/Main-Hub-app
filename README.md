@@ -102,10 +102,11 @@ temperature, and the PCR type note.
 
 ## Experiment Hub
 
-In **Set up → Conditions**, click a cell and start typing. Use **Tab** and
-**Shift-Tab** to move through cells. **Return** finishes editing, and
-**Shift-click** selects a range. Use the table buttons to copy or paste cells,
-or press **⌘V** in a cell to paste a spreadsheet block. **Save Condition Plan** makes
+In **Set up → Conditions**, click a cell and start typing. **Tab** and
+**Shift-Tab** move across cells, and **Enter** moves down in the same column.
+**Shift-click** selects a range. Paste repeats the copied cells to fill a
+larger selection, and **Backspace** clears the selected range. Use the
+**Undo** and **Redo** buttons or **⌘Z** and **⌘Y**. **Save Condition Plan** makes
 the table available for reference in **Plate layout**, where **Selection**,
 **Control**, and **Reference** use the original setup dropdown choices.
 

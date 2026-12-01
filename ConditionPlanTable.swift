@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-struct ConditionPlanTable: View {
+struct ConditionPlanTable<PlanActions: View>: View {
     let columns: [String]
     @Binding var rows: [[String: String]]
+    @ViewBuilder let planActions: () -> PlanActions
 
     private struct Cell: Hashable {
         let row: Int
@@ -22,17 +23,27 @@ struct ConditionPlanTable: View {
         }
     }
 
+    private struct EditState {
+        let rows: [[String: String]]
+        let selection: Selection?
+    }
+
     @FocusState private var gridFocused: Bool
     @State private var selection: Selection?
     @State private var requestedEditor: Cell?
     @State private var clipboardMessage = ""
+    @State private var undoStack: [EditState] = []
+    @State private var redoStack: [EditState] = []
+    @State private var typingCell: Cell?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button("Copy Cells", action: copy).disabled(selection == nil)
                 Button("Paste Cells", action: paste).disabled(selection == nil)
-                Text("Click to edit. Tab moves across cells. Shift-click selects a range.")
+                Button("Undo", action: undo).disabled(undoStack.isEmpty).help("Undo condition edit (⌘Z)")
+                Button("Redo", action: redo).disabled(redoStack.isEmpty).help("Redo condition edit (⌘Y)")
+                Text("Tab moves across. Enter moves down. Shift-click selects a range.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             ScrollViewReader { scroll in
@@ -50,6 +61,10 @@ struct ConditionPlanTable: View {
             }
             if !clipboardMessage.isEmpty {
                 Text(clipboardMessage).font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Add Condition Row") { applyEdit(rows + [[:]], selection: selection) }
+                planActions()
             }
         }
     }
@@ -92,7 +107,7 @@ struct ConditionPlanTable: View {
             label: "\(column), row \(cell.row + 1)",
             value: Binding(
                 get: { rows.indices.contains(cell.row) ? rows[cell.row][column, default: ""] : "" },
-                set: { if rows.indices.contains(cell.row) { rows[cell.row][column] = $0 } }),
+                set: { type($0, in: cell) }),
             focusRequested: requestedEditor == cell,
             onFocus: {
                 setSelection(cell)
@@ -101,7 +116,9 @@ struct ConditionPlanTable: View {
             onExtend: { select(cell, extend: true) },
             onMove: { moveEditor(from: cell, by: $0) },
             onFinish: finishEditing,
-            onPasteBlock: pasteFromEditor
+            onPasteBlock: pasteFromEditor,
+            onUndo: undo,
+            onRedo: redo
         )
         .frame(width: 140, height: 28)
         .background(selected ? Color.accentColor.opacity(0.18) : Color(nsColor: .textBackgroundColor))
@@ -114,6 +131,7 @@ struct ConditionPlanTable: View {
     }
 
     private func setSelection(_ cell: Cell, extend: Bool = false) {
+        typingCell = nil
         selection = Selection(anchor: extend ? selection?.anchor ?? cell : cell, end: cell)
         clipboardMessage = ""
     }
@@ -129,31 +147,105 @@ struct ConditionPlanTable: View {
     }
 
     private func finishEditing() {
+        typingCell = nil
         requestedEditor = nil
         gridFocused = true
     }
 
     private func moveEditor(from cell: Cell, by move: ConditionCellEditor.Move) -> Bool {
+        if move == .down {
+            if rows.indices.contains(cell.row + 1) {
+                edit(Cell(row: cell.row + 1, column: cell.column))
+            }
+            return true
+        }
         let index = cell.row * columns.count + cell.column + (move == .next ? 1 : -1)
         guard index >= 0, index < rows.count * columns.count else { return false }
         edit(Cell(row: index / columns.count, column: index % columns.count))
         return true
     }
 
+    private var editState: EditState { EditState(rows: rows, selection: selection) }
+
+    private func recordEdit() {
+        undoStack.append(editState)
+        redoStack.removeAll()
+    }
+
+    private func type(_ value: String, in cell: Cell) {
+        guard rows.indices.contains(cell.row), columns.indices.contains(cell.column),
+              rows[cell.row][columns[cell.column], default: ""] != value else { return }
+        if typingCell != cell {
+            recordEdit()
+            typingCell = cell
+        }
+        rows[cell.row][columns[cell.column]] = value
+    }
+
+    private func applyEdit(_ updated: [[String: String]], selection: Selection?) {
+        if updated != rows {
+            recordEdit()
+            rows = updated
+        }
+        self.selection = selection
+        clipboardMessage = ""
+        finishEditing()
+    }
+
+    private func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(editState)
+        restore(previous)
+    }
+
+    private func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(editState)
+        restore(next)
+    }
+
+    private func restore(_ state: EditState) {
+        rows = state.rows
+        selection = state.selection
+        clipboardMessage = ""
+        finishEditing()
+    }
+
+    private func clearSelection() {
+        guard let selection else { return }
+        var updated = rows
+        for row in selection.rows {
+            for column in selection.columns {
+                updated[row].removeValue(forKey: columns[column])
+            }
+        }
+        applyEdit(updated, selection: selection)
+    }
+
     private func keyPress(_ press: KeyPress) -> KeyPress.Result {
-        guard gridFocused, let selection else { return .ignored }
+        guard gridFocused else { return .ignored }
         if press.modifiers.contains(.command) {
             switch press.characters.lowercased() {
             case "c": copy(); return .handled
             case "v": paste(); return .handled
+            case "z":
+                if press.modifiers.contains(.shift) { redo() } else { undo() }
+                return .handled
+            case "y": redo(); return .handled
             default: return .ignored
             }
         }
+        guard let selection else { return .ignored }
         let cell = selection.end
         let move: (row: Int, column: Int)
         switch press.key {
         case .return:
-            edit(cell)
+            return moveEditor(from: cell, by: .down) ? .handled : .ignored
+        case .tab:
+            let direction: ConditionCellEditor.Move = press.modifiers.contains(.shift) ? .previous : .next
+            return moveEditor(from: cell, by: direction) ? .handled : .ignored
+        case .delete, .deleteForward, KeyEquivalent("\u{7f}"):
+            clearSelection()
             return .handled
         case .upArrow: move = (-1, 0)
         case .downArrow: move = (1, 0)
@@ -196,37 +288,35 @@ struct ConditionPlanTable: View {
     }
 
     private func paste(_ values: [[String]]) {
-        guard let selection else { return }
-        var block = values
-        if block.count == 1, let row = block.first, row.count == 1 {
-            block = Array(repeating: Array(repeating: row[0], count: selection.columns.count),
-                          count: selection.rows.count)
-        }
+        let sourceWidth = values.map(\.count).max() ?? 0
+        guard let selection, !values.isEmpty, sourceWidth > 0 else { return }
         let first = Cell(row: selection.rows.lowerBound, column: selection.columns.lowerBound)
-        let width = block.map(\.count).max() ?? 0
+        let width = max(sourceWidth, selection.columns.count)
         guard first.column + width <= columns.count else {
             clipboardMessage = "The copied cells extend past the last column. Choose a cell farther left."
             return
         }
         var updated = rows
-        let needed = first.row + block.count
+        let height = max(values.count, selection.rows.count)
+        let needed = first.row + height
         if needed > updated.count {
             updated.append(contentsOf: Array(repeating: [:], count: needed - updated.count))
         }
-        for (rowOffset, values) in block.enumerated() {
-            for (columnOffset, value) in values.enumerated() {
-                updated[first.row + rowOffset][columns[first.column + columnOffset]] = value
+        for row in 0..<height {
+            let source = values[row % values.count]
+            for column in 0..<width {
+                let sourceColumn = column % sourceWidth
+                if source.indices.contains(sourceColumn) {
+                    updated[first.row + row][columns[first.column + column]] = source[sourceColumn]
+                }
             }
         }
-        rows = updated
-        self.selection = Selection(anchor: first, end: Cell(row: needed - 1, column: first.column + width - 1))
-        clipboardMessage = ""
-        finishEditing()
+        applyEdit(updated, selection: Selection(anchor: first, end: Cell(row: needed - 1, column: first.column + width - 1)))
     }
 }
 
 private struct ConditionCellEditor: NSViewRepresentable {
-    enum Move { case next, previous }
+    enum Move { case next, previous, down }
 
     static let horizontalInset: CGFloat = 6
 
@@ -238,6 +328,8 @@ private struct ConditionCellEditor: NSViewRepresentable {
     let onMove: (Move) -> Bool
     let onFinish: () -> Void
     let onPasteBlock: () -> Bool
+    let onUndo: () -> Void
+    let onRedo: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -329,10 +421,18 @@ private struct ConditionCellEditor: NSViewRepresentable {
         }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            if currentEditor() != nil, event.modifierFlags.contains(.command),
-               event.charactersIgnoringModifiers?.lowercased() == "v",
-               coordinator?.content.onPasteBlock() == true {
-                return true
+            if currentEditor() != nil, event.modifierFlags.contains(.command), let content = coordinator?.content {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "v":
+                    if content.onPasteBlock() { return true }
+                case "z":
+                    if event.modifierFlags.contains(.shift) { content.onRedo() } else { content.onUndo() }
+                    return true
+                case "y":
+                    content.onRedo()
+                    return true
+                default: break
+                }
             }
             return super.performKeyEquivalent(with: event)
         }
@@ -356,7 +456,9 @@ private struct ConditionCellEditor: NSViewRepresentable {
                 return content.onMove(.next)
             case #selector(NSResponder.insertBacktab(_:)):
                 return content.onMove(.previous)
-            case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:)):
+            case #selector(NSResponder.insertNewline(_:)):
+                return content.onMove(.down)
+            case #selector(NSResponder.cancelOperation(_:)):
                 content.onFinish()
                 return true
             default:

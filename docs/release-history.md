@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.20.2** | **4** | Signed bundle verified. Executable timestamp 2026-12-01 10:06:55 EST. |
-| Main Hub Check | **0.20.2** | **3** | Signed bundle and About panel verified. Executable timestamp 2026-12-01 10:04:52 EST. |
+| Main Hub | **0.21.0** | **8** | Signed bundle verified. Executable timestamp 2026-12-01 11:39:27 EST. |
+| Main Hub Check | **0.21.0** | **7** | Conditions editing verified. Executable timestamp 2026-12-01 11:38:41 EST. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-01 | **0.21.0** | Minor | Enter moves down in Conditions. Paste repeats blocks across selected rows and columns. Backspace clears the range, and Undo and Redo support toolbar buttons and shortcuts. | Verified in Main Hub Check. |
 | 2026-12-01 | **0.20.3** | Patch | Published the standalone Main-Hub-app source and made the optional Google Sheets target workspace-configurable. | Main-Hub-app source. |
 | 2026-12-01 | **0.20.2** | Build | Automatic build numbering for Main Hub and Main Hub Check, with one counter shared by both. | [Native packaging workflow](https://github.com/aaqm377/experiments/commit/5c0c1b1) |
 | 2026-12-01 | **0.20.2** | Patch | Aligned Conditions cell text with its column headers using a six-point inset. | Local native update, verified in Main Hub Check. [Project log](https://github.com/aaqm377/experiments/commit/2a31d86) |
