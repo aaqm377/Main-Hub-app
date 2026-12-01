@@ -64,5 +64,18 @@ Set `MAIN_HUB_EXPERIMENTS` to the experiments checkout path if the projects are
 in different folders. The tests use temporary workspaces and the shared
 experiment services.
 
+## Versioning
+
+Set `CFBundleShortVersionString` in `Info.plist` for each released app update.
+Bump the patch for fixes or polish, the minor version for new compatible
+functionality, and the major version for breaking changes. Add the change to
+the [Main Hub release ledger](https://github.com/aaqm377/experiments/blob/main/docs/engineering/main-hub-versions.md).
+
+`build.sh` stamps each packaged bundle with the next build number. Main Hub
+and Main Hub Check share the counter under
+`~/Library/Application Support/Main Hub Build`. `CFBundleVersion` in the
+source plist sets the minimum for the counter. Build-only revisions use the
+same release version.
+
 The `main-hub` branch of the experiments remote publishes this checkout. The
 `main` branch publishes the experiment pipelines and the Marimo notebook.
