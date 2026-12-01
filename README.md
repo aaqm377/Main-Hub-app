@@ -105,7 +105,9 @@ temperature, and the PCR type note.
 In **Set up → Conditions**, click a cell and start typing. **Tab** and
 **Shift-Tab** move across cells, and **Enter** moves down in the same column.
 **Shift-click** selects a range. Paste repeats the copied cells to fill a
-larger selection, and **Backspace** clears the selected range. Use the
+larger selection. **Del** (forward Delete, or **Fn-Delete**) and
+**Shift-Backspace** clear selected cells. **Backspace** edits text inside a
+cell. Use the
 **Undo** and **Redo** buttons or **⌘Z** and **⌘Y**. **Save Condition Plan** makes
 the table available for reference in **Plate layout**, where **Selection**,
 **Control**, and **Reference** use the original setup dropdown choices.

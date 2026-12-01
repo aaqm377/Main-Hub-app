@@ -244,7 +244,11 @@ struct ConditionPlanTable<PlanActions: View>: View {
         case .tab:
             let direction: ConditionCellEditor.Move = press.modifiers.contains(.shift) ? .previous : .next
             return moveEditor(from: cell, by: direction) ? .handled : .ignored
-        case .delete, .deleteForward, KeyEquivalent("\u{7f}"):
+        case .deleteForward:
+            clearSelection()
+            return .handled
+        case .delete, KeyEquivalent("\u{7f}"):
+            guard press.modifiers.contains(.shift) else { return .ignored }
             clearSelection()
             return .handled
         case .upArrow: move = (-1, 0)
