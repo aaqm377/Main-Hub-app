@@ -18,6 +18,7 @@ struct NativePlateGrid: View {
     @FocusState private var focused: Bool
     @State private var dragSelection: Set<String>?
     @State private var additive = false
+    @State private var dragging = false
     private let width = 112.0
     private let height = 68.0
     private let spacing = 4.0
@@ -29,7 +30,7 @@ struct NativePlateGrid: View {
                 let fill = nativePlateColor(cell.color)
                 Button {
                     focused = true
-                    select([cell.well])
+                    select(selectionModifier ? selected.symmetricDifference([cell.well]) : [cell.well])
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(cell.well).font(.caption.bold())
@@ -67,15 +68,21 @@ struct NativePlateGrid: View {
             .onChanged { event in
                 if dragSelection == nil {
                     focused = true
-                    let flags = NSApp.currentEvent?.modifierFlags ?? []
-                    additive = flags.contains(.command) || flags.contains(.control)
+                    additive = selectionModifier
                 }
                 let rectangle = wells(from: event.startLocation, to: event.location)
-                dragSelection = additive ? selected.union(rectangle) : rectangle
+                dragging = dragging || rectangle.count > 1
+                    || abs(event.translation.width) > 4 || abs(event.translation.height) > 4
+                if additive {
+                    dragSelection = dragging ? selected.union(rectangle) : selected.symmetricDifference(rectangle)
+                } else {
+                    dragSelection = rectangle
+                }
             }
             .onEnded { _ in
                 if let dragSelection { select(dragSelection) }
                 dragSelection = nil
+                dragging = false
             })
         .onKeyPress(phases: .down) { event in
             guard event.modifiers.contains(.command) || event.modifiers.contains(.control) else { return .ignored }
@@ -85,6 +92,11 @@ struct NativePlateGrid: View {
             default: return .ignored
             }
         }
+    }
+
+    private var selectionModifier: Bool {
+        let flags = NSApp.currentEvent?.modifierFlags ?? []
+        return flags.contains(.command) || flags.contains(.control)
     }
 
     private func wells(from start: CGPoint, to end: CGPoint) -> Set<String> {

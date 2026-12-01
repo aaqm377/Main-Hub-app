@@ -18,9 +18,45 @@ class Catalog:
     title_field: str = ""
 
 
+OLIGO_SEQUENCE = "Sequence (5' to 3')"
+OLIGO_SEQUENCE_PARTS = ("Overhang Sequence", "Annealing Sequence")
+LEGACY_OLIGO_BINDING = "Binding Sequence"
+
+
+def normalize_oligo_parts(fields):
+    overhang, annealing = OLIGO_SEQUENCE_PARTS
+    fields = dict(fields)
+    legacy = fields.pop(LEGACY_OLIGO_BINDING, None)
+    if legacy is not None and annealing not in fields:
+        fields[annealing] = legacy
+    if overhang in fields:
+        fields[overhang] = fields[overhang].upper()
+    if annealing in fields:
+        fields[annealing] = fields[annealing].lower()
+    return fields
+
+
+def oligo_sequence(fields):
+    """Return the composed display value and its annealing suffix, when available."""
+    overhang, annealing = (fields.get(part, "") for part in OLIGO_SEQUENCE_PARTS)
+    original = fields.get(OLIGO_SEQUENCE, "")
+    # A legacy full value may still have an unentered overhang.
+    if not annealing or (not overhang and original and original.casefold() != annealing.casefold()):
+        return original, None
+    return overhang + annealing, annealing
+
+
+def display_fields(record):
+    fields = record["fields"]
+    if record["kind"] != "oligo":
+        return fields, None
+    sequence, suffix = oligo_sequence(fields)
+    return {**fields, OLIGO_SEQUENCE: sequence}, suffix
+
+
 CATALOGS = {
     "oligo": Catalog("Oligo-Primers", "Oligo-Primers Catalog", "Oligo Code",
-                     ("Box", "Position", "Oligo Code", "Sequence (5' to 3')", "Scale", "Purification",
+                     ("Box", "Position", "Oligo Code", *OLIGO_SEQUENCE_PARTS, OLIGO_SEQUENCE, "Scale", "Purification",
                       "Type", "Source", "Benchling Name", "Project Code", "Description",
                       "Assembly Type", "Cut Site", "Concentration", "Date Ordered", "Notes"), "Benchling Name"),
     "pcr": Catalog("PCR Fragments", "PCR Catalog", "Fragment Code",
@@ -43,8 +79,6 @@ CATALOGS = {
                        "Reaction Volume (uL)", "Date", "Notes"), "Assembly"),
     "project": Catalog("Projects", "Project Catalog", "Project Code",
                        ("Project Code", "Project Name", "Notes"), "Project Name"),
-    "stock": Catalog("Plasmid Stocks", "-20C Plasmid Catalog", "",
-                     ("Box", "Position", "Plasmid", "Date", "Notes"), "Plasmid"),
 }
 
 CODE = re.compile(r"\b(?P<prefix>proj|[ofapsc])AQM\s*(?P<number>\d+(?:\.\d+)?|00[A-Z])\b", re.I)
@@ -75,52 +109,67 @@ def catalog_id(value):
 
 
 def make_entity(kind, fields, *, origin="Library Hub", row=None, sheet=None):
-    catalog = CATALOGS[kind]
+    catalog = CATALOGS.get(kind)
+    if catalog is None:
+        raise ValueError("Choose a supported Library Hub category.")
     fields = {key: cell_text(value) for key, value in fields.items()}
-    if kind == "stock":
-        box, position = fields.get("Box"), fields.get("Position")
-        if not (box and position and fields.get("Plasmid")):
-            raise ValueError("A plasmid stock needs a box, position, and plasmid reference.")
-        identifier = f"Stock {box}-{position}"
-    else:
-        identifier = catalog_id(fields.get(catalog.id_field))
-        match = CODE.fullmatch(identifier)
-        if not identifier or ((kind != "oligo" or match) and
-                              (match is None or match["prefix"].lower() != EXPECTED_PREFIX[kind])):
-            raise ValueError(f"Enter a valid {catalog.id_field} for {catalog.title}.")
-        fields[catalog.id_field] = identifier
+    if kind == "oligo":
+        fields = normalize_oligo_parts(fields)
+    identifier = catalog_id(fields.get(catalog.id_field))
+    match = CODE.fullmatch(identifier)
+    if not identifier or ((kind != "oligo" or match) and
+                          (match is None or match["prefix"].lower() != EXPECTED_PREFIX[kind])):
+        raise ValueError(f"Enter a valid {catalog.id_field} for {catalog.title}.")
+    fields[catalog.id_field] = identifier
     return {"id": identifier, "kind": kind, "title": fields.get(catalog.title_field) or identifier,
             "fields": fields, "origin": origin, "row": row, "sheet": sheet}
+
+
+def workbook_catalogs(workbook):
+    sheets = {sheet.casefold(): sheet for sheet in workbook.sheetnames}
+    for kind, catalog in CATALOGS.items():
+        if catalog.sheet is None or catalog.sheet.casefold() not in sheets:
+            continue
+        sheet = workbook[sheets[catalog.sheet.casefold()]]
+        rows = iter(sheet.values)
+        canonical = {name.casefold(): name for name in catalog.fields}
+        if kind == "oligo":
+            canonical[LEGACY_OLIGO_BINDING.casefold()] = LEGACY_OLIGO_BINDING
+        headers = [canonical.get(cell_text(h).casefold(), cell_text(h)) for h in next(rows, ())]
+        yield kind, sheet, headers, rows
+
+
+def read_workbook_columns(path: Path):
+    """Recover the catalog layout from the workbook's header rows alone."""
+    workbook = load_workbook(path, read_only=True, data_only=True)
+    try:
+        return {kind: [name for name in headers if name]
+                for kind, _, headers, _ in workbook_catalogs(workbook)
+                if CATALOGS[kind].id_field in headers}
+    finally:
+        workbook.close()
 
 
 def read_workbook(path: Path):
     """Read workbook values and coordinates, ignoring padded and placeholder rows."""
     workbook = load_workbook(path, read_only=True, data_only=True)
     records, notices = {}, []
-    sheets = {sheet.casefold(): sheet for sheet in workbook.sheetnames}
     try:
-        for kind, catalog in CATALOGS.items():
-            if catalog.sheet is None or catalog.sheet.casefold() not in sheets:
-                continue
-            sheet = workbook[sheets[catalog.sheet.casefold()]]
-            rows = iter(sheet.values)
-            actual_headers = next(rows, ())
-            canonical = {name.casefold(): name for name in catalog.fields}
-            headers = [canonical.get(cell_text(h).casefold(), cell_text(h)) for h in actual_headers]
-            required = {catalog.id_field} if catalog.id_field else {"Box", "Position", "Plasmid"}
-            if not required.issubset(headers):
-                notices.append(f"{sheet.title} has missing ID or location headers.")
+        for kind, sheet, headers, rows in workbook_catalogs(workbook):
+            catalog = CATALOGS[kind]
+            if catalog.id_field not in headers:
+                notices.append(f"{sheet.title} is missing the ID header.")
                 continue
             for row, values in enumerate(rows, 2):
                 fields = {header: cell_text(value) for header, value in zip(headers, values) if header}
-                if not fields.get(catalog.id_field or "Plasmid"):
+                if not fields.get(catalog.id_field):
                     continue
                 if kind == "project" and fields[catalog.id_field].lower() == "projaqm00x"                         and not (fields.get("Project Name") or fields.get("Notes")):
                     continue
                 try:
                     record = make_entity(kind, fields, origin=path.name, row=row, sheet=sheet.title)
                 except ValueError:
-                    notices.append(f"{sheet.title} row {row} has an invalid identifier or location.")
+                    notices.append(f"{sheet.title} row {row} has an invalid identifier.")
                     continue
                 key = record["id"].casefold()
                 if key in records:
@@ -164,7 +213,6 @@ RELATIONSHIPS = (
     Relationship("oligo", "Source", ("assembly", "plasmid"), "Oligo source reference", multiple=True, optional_text=True),
     Relationship("oligo", "Project Code", ("project",), "Project"),
     Relationship("assembly", "Project Code", ("project",), "Project"),
-    Relationship("stock", "Plasmid", ("plasmid",), "Freezer stock"),
 )
 
 
@@ -175,15 +223,14 @@ def _comparison(text):
 def build_graph(imported, local, maps):
     """Build stable records and explicit links, using exact IDs or unique names."""
     records = {**imported, **local}
-    # The plasmid code in an assembly row registers a plasmid without a separate stock row.
+    for key, record in records.items():
+        if record["kind"] == "oligo":
+            records[key] = {**record, "fields": normalize_oligo_parts(record["fields"])}
+    # The plasmid code in an assembly row registers a plasmid.
     for record in list(records.values()):
-        if record["kind"] == "assembly":
-            code = record["fields"].get("Plasmid Code")
-        elif record["kind"] == "stock":
-            codes = [m.group() for m in CODE.finditer(record["title"]) if m["prefix"].lower() == "p"]
-            code = codes[0] if len(codes) == 1 else None
-        else:
-            code = None
+        if record["kind"] != "assembly":
+            continue
+        code = record["fields"].get("Plasmid Code")
         if not code:
             continue
         try:

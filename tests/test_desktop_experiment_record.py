@@ -56,6 +56,41 @@ class DesktopExperimentRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(RecordEditError, "Review and confirm"):
             self.record("save", saved, token=review["token"], confirmed=True)
 
+    def test_completion_moves_curated_runs_into_work_queue_and_removes_saved_gaps(self):
+        workspace = self.run.parents[1]
+        history = workspace / "docs/experiments/run-record-completion-260515-onward.md"
+        history.parent.mkdir(parents=True)
+        history.write_text(f"### {self.run.name}\n\n- [ ] Check the original objective.\n")
+        mirror = self.run.with_name("261120_record_smoke_r1_companion")
+        mirror.mkdir()
+        _, metadata_text, body = self.note.read_text().split("---", 2)
+        metadata = yaml.safe_load(metadata_text)
+        metadata.update(note_role="mirror", local_run=mirror.name,
+                        canonical_note=f"../{self.run.name}/{self.note.name}")
+        (mirror / f"{mirror.name}.md").write_text("---\n" + yaml.safe_dump(metadata) + "---" + body)
+        missing = self.run.with_name("261120_record_smoke_r2")
+        missing.mkdir()
+        paths = (mirror, self.run, missing)
+        queued, unavailable = self.session.completion(paths)
+        self.assertEqual(queued["status"], "needsFigures")
+        self.assertEqual(queued["companions"], [mirror.name])
+        self.assertEqual(queued["history"], ["Check the original objective."])
+        self.assertEqual(unavailable["status"], "unavailable")
+
+        svg = self.run / "results/svg/source.svg"
+        svg.parent.mkdir(parents=True)
+        svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><text>Fixture</text></svg>')
+        document = self.record("load")["document"]
+        document = self.record("curate", document, source=document["sources"][0]["id"],
+                               caption="Reviewed fixture figure")["document"]
+        review = self.record("review", document, changes={"texts": {"Goal": "Compare the two test cases."}})["review"]
+        self.record("save", document, token=review["token"], confirmed=True)
+
+        queued, _ = self.session.completion(paths)
+        self.assertEqual(queued["status"], "needsInformation")
+        self.assertEqual(queued["figures"], 1)
+        self.assertNotIn("Goal", [gap["section"] for gap in queued["gaps"]])
+
     def test_curate_then_link_evidence_without_turning_figures_into_observations(self):
         svg = self.run / "results" / "svg" / "01_fixture.svg"
         svg.parent.mkdir(parents=True)

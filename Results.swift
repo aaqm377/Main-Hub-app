@@ -42,6 +42,7 @@ struct ResultsReply: Decodable {
     var report: String?
     var summary: [String]?
     var warnings: [String]?
+    var plots: [GalleryPlot]?
     var files: [File]?
     var tables: [TableChoice]?
     var plates: [Plate]?

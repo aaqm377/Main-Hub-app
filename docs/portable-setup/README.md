@@ -29,14 +29,14 @@ command-line tools, and Pixi. The app and shared Python services live in sibling
 checkouts of the same repository. The installed app can include newer local
 work than the published native branch. Check the version log and get a
 buildable source snapshot that covers the capabilities you plan to reproduce.
-[Main Hub version log](https://github.com/aaqm377/experiments/blob/main/docs/engineering/main-hub-versions.md)
+[Main Hub version log](../release-history.md)
 
 Run these commands from a project directory with access to the reference
 repository.
 
 ```sh
 git clone --single-branch --branch main https://github.com/aaqm377/experiments.git experiments
-git clone --single-branch --branch main-hub https://github.com/aaqm377/experiments.git main-hub
+git clone https://github.com/aaqm377/Main-Hub-app.git main-hub
 
 cd experiments
 pixi install -e hub --locked

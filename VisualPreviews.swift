@@ -64,7 +64,13 @@ struct SVGPreview: NSViewRepresentable {
 
 struct PlasmidDetail: View {
     let item: CatalogItem
+    let send: GenBankRequest
+    let openLibraryRecord: (String) -> Void
+    var prefersAnnotatedMap = false
     @State private var zoom = 1.0
+    @State private var previewOverride: Bool?
+
+    private var showGenBank: Bool { previewOverride ?? (prefersAnnotatedMap && !item.genBankResources.isEmpty) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -80,22 +86,29 @@ struct PlasmidDetail: View {
                             }
                         }
                     }.disabled(item.links?.isEmpty != false)
+                    if !item.genBankResources.isEmpty {
+                        Button(showGenBank ? "Original SVG" : "Annotated Map") { previewOverride = !showGenBank }
+                    }
                     Spacer()
-                    Button { zoom = max(1, zoom / 1.25) } label: {
-                        Label("Zoom out", systemImage: "minus.magnifyingglass").labelStyle(.iconOnly)
-                    }.help("Zoom out").disabled(zoom == 1)
-                    Text(zoom, format: .percent.precision(.fractionLength(0)))
-                        .monospacedDigit().accessibilityLabel("Zoom").accessibilityValue("\(Int((zoom * 100).rounded())) percent")
-                    Button { zoom = min(5, zoom * 1.25) } label: {
-                        Label("Zoom in", systemImage: "plus.magnifyingglass").labelStyle(.iconOnly)
-                    }.help("Zoom in").disabled(zoom == 5)
-                    Button("Fit") { zoom = 1 }.help("Fit plasmid to preview").disabled(zoom == 1)
+                    if !showGenBank {
+                        Button { zoom = max(1, zoom / 1.25) } label: {
+                            Label("Zoom out", systemImage: "minus.magnifyingglass").labelStyle(.iconOnly)
+                        }.help("Zoom out").disabled(zoom == 1)
+                        Text(zoom, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit().accessibilityLabel("Zoom").accessibilityValue("\(Int((zoom * 100).rounded())) percent")
+                        Button { zoom = min(5, zoom * 1.25) } label: {
+                            Label("Zoom in", systemImage: "plus.magnifyingglass").labelStyle(.iconOnly)
+                        }.help("Zoom in").disabled(zoom == 5)
+                        Button("Fit") { zoom = 1 }.help("Fit plasmid to preview").disabled(zoom == 1)
+                    }
                 }
             }
             .padding(12)
             .background(.bar)
             Divider()
-            if let svg = try? String(contentsOfFile: item.path, encoding: .utf8) {
+            if showGenBank {
+                IndexedGenBankView(item: item, send: send, openLibraryRecord: openLibraryRecord)
+            } else if let svg = try? String(contentsOfFile: item.path, encoding: .utf8) {
                 SVGPreview(svg: svg, fillsViewport: true, zoom: zoom)
                     .accessibilityLabel("Plasmid map")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

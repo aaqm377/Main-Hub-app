@@ -17,11 +17,17 @@ struct CatalogItem: Decodable, Identifiable {
     let body: String?
     let links: [Resource]?
     let runs: [String]?
+
+    var genBankResources: [Resource] {
+        (links ?? []).filter { $0.label == "GenBank source" }
+    }
 }
 
 struct CatalogBrowser<Detail: View>: View {
     let workspace: URL?
     var initialSelection: String? = nil
+    var sidebarGroup: String? = nil
+    var sidebarMaxWidth: CGFloat = 375
     let load: () async throws -> [CatalogItem]
     @ViewBuilder let detail: (CatalogItem) -> Detail
 
@@ -47,9 +53,11 @@ struct CatalogBrowser<Detail: View>: View {
                             Label("Refresh Catalog", systemImage: "arrow.clockwise")
                         }.labelStyle(.iconOnly).help("Refresh catalog").disabled(workspace == nil || busy)
                     }
-                    Picker("Category", selection: $group) {
-                        Text("All categories").tag("")
-                        ForEach(Array(Set(items.map(\.group))).sorted(), id: \.self) { Text($0).tag($0) }
+                    if sidebarGroup == nil {
+                        Picker("Category", selection: $group) {
+                            Text("All categories").tag("")
+                            ForEach(Array(Set(items.map(\.group))).sorted(), id: \.self) { Text($0).tag($0) }
+                        }
                     }
                     if busy { ProgressView().controlSize(.small) }
                     if !error.isEmpty { Text(error).foregroundStyle(.red) }
@@ -67,7 +75,7 @@ struct CatalogBrowser<Detail: View>: View {
                 }
                 .listStyle(.inset)
             }
-            .frame(minWidth: 235, idealWidth: 285, maxWidth: 375)
+            .frame(minWidth: 235, idealWidth: min(285, sidebarMaxWidth), maxWidth: sidebarMaxWidth)
 
             if let item = filtered.first(where: { $0.id == selection }) {
                 detail(item).id(item.id).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,9 +98,11 @@ struct CatalogBrowser<Detail: View>: View {
 
     private var filtered: [CatalogItem] {
         let terms = search.split(whereSeparator: \.isWhitespace)
+        let selectedGroup = sidebarGroup ?? group
         return items.filter { item in
             let text = [item.title, item.detail, item.group, item.search ?? ""].joined(separator: " ")
-            return (group.isEmpty || group == item.group) && terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+            return (selectedGroup.isEmpty || selectedGroup == item.group)
+                && terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
         }
     }
 

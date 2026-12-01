@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private struct Choice: Codable, Identifiable {
+struct Choice: Codable, Identifiable {
     let id: String
     let label: String
 }
@@ -40,6 +40,12 @@ private struct ConditionPreset: Decodable, Identifiable {
     let conditions: [String]
 }
 
+private struct PlotCondition: Decodable, Identifiable {
+    let id: String
+    let label: String
+    let hasLine: Bool
+}
+
 private struct Preview: Decodable {
     let fields: PlotFields
     let versions: [Choice]
@@ -47,9 +53,11 @@ private struct Preview: Decodable {
     let token: String?
     let revision: String
     let sections: [String: [Choice]]
-    let conditions: [Choice]
+    let conditions: [PlotCondition]
+    let conditionStyleChoices: [String: [Choice]]
     let presets: [ConditionPreset]
     let labelOptions: [String: [String]]
+    let gradientPalettes: [String: [String]]
     let override: String
     let warnings: [String]
 }
@@ -63,6 +71,7 @@ private struct Request: Encodable {
     var fields: PlotFields? = nil
     var token: String? = nil
     var changes: [String: String]? = nil
+    var batchTargets: [String]? = nil
     var setup: SetupRequest? = nil
     var processing: ProcessingRequest? = nil
     var results: ResultsRequest? = nil
@@ -76,7 +85,7 @@ private struct Reply<Value: Decodable>: Decodable {
     let error: String?
 }
 
-private struct EngineError: LocalizedError {
+struct EngineError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
@@ -226,6 +235,11 @@ private final class Editor: ObservableObject {
         return try await engine.request(Request(action: "record", run: request.run, record: request))
     }
 
+    func recordCompletion() async throws -> [ExperimentRecordCompletion] {
+        guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
+        return try await engine.request(Request(action: "record_completion"))
+    }
+
     func catalog(_ action: String) async throws -> [CatalogItem] {
         guard let engine else { throw EngineError(message: "Open an experiments workspace first.") }
         return try await engine.request(Request(action: action))
@@ -280,10 +294,11 @@ private final class Editor: ObservableObject {
         }
     }
 
-    func choosePlot(_ id: String) async {
+    func choosePlot(_ id: String, sourceID: String? = nil) async {
         await perform {
             clearPlot()
             plot = id
+            source = sourceID ?? ""
             if !id.isEmpty { try await openPlot() }
         }
     }
@@ -312,22 +327,30 @@ private final class Editor: ObservableObject {
         revision = result.revision
     }
 
-    func updatePreview(action: String, changes: [String: String]? = nil) async {
+    func updatePreview(action: String, changes: [String: String]? = nil, batchTargets: [String]? = nil) async {
         await perform {
             guard let engine, canPreview else { return }
+            var request = previewRequest(action: action)
+            request.changes = changes
+            request.batchTargets = batchTargets
             invalidatePreview()
-            let result: Preview = try await engine.request(previewRequest(action: action, changes: changes))
+            let result: Preview = try await engine.request(request)
+            if action == "apply_batch", fields != request.fields {
+                markPreviewOutdated()
+                throw EngineError(message: "Plot settings changed while applying the batch. Apply it again.")
+            }
             replaceFields(result.fields, render: false)
             acceptPreview(result)
         }
     }
 
-    private func previewRequest(action: String, changes: [String: String]? = nil) -> Request {
+    private func previewRequest(action: String) -> Request {
         Request(action: action, run: run, plot: plot, source: source.isEmpty ? nil : source,
-                revision: revision, fields: fields, changes: changes)
+                revision: revision, fields: fields)
     }
 
     private func acceptPreview(_ result: Preview) {
+        fields = result.fields
         svg = result.svg
         overrideText = result.override
         reviewed = result
@@ -395,6 +418,25 @@ private final class Editor: ObservableObject {
     func change(_ key: String, to value: PlotValue) {
         var updated = fields
         updated[key] = value
+        if key == "gradient_palette", value != fields[key],
+           case .text(let previous) = fields[key], case .text(let next) = value,
+           let defaults = opened?.gradientPalettes[next], defaults.count == 2,
+           case .object(var history) = fields["_history_aux"],
+           case .object(var endpoints) = history["endpoints"] {
+            for (endpoint, color) in zip(["low", "high"], defaults) {
+                endpoints[previous + "_" + endpoint] = fields["gradient_" + endpoint]
+                updated["gradient_" + endpoint] = endpoints[next + "_" + endpoint] ?? .text(color)
+            }
+            history["endpoints"] = .object(endpoints)
+            updated["_history_aux"] = .object(history)
+        }
+        replaceFields(updated)
+    }
+
+    func invertGradient() {
+        var updated = fields
+        updated["gradient_low"] = fields["gradient_high"]
+        updated["gradient_high"] = fields["gradient_low"]
         replaceFields(updated)
     }
 
@@ -429,6 +471,7 @@ private final class Editor: ObservableObject {
         }
         if section == "Appearance" {
             updated["_gradient_auto_colors"] = opened.fields["_gradient_auto_colors"]
+            updated["_history_aux"] = opened.fields["_history_aux"]
         }
         replaceFields(updated)
     }
@@ -474,11 +517,10 @@ private final class Editor: ObservableObject {
 private struct PlotOptions: View {
     @ObservedObject var editor: Editor
     let opened: Preview
+    let revealOptions: () -> Void
     @State private var section = "Axes"
     @State private var selectedPresets: Set<String> = []
     @State private var inspectedCondition = ""
-    @State private var batchProperty = "color"
-    @State private var batchValue = ""
 
     private let order = ["Conditions", "Appearance", "Axes", "Title & legend",
                          "Light schedule", "Figure", "Transfer & advanced"]
@@ -508,35 +550,21 @@ private struct PlotOptions: View {
             }
             if section == "Axes" {
                 axisControls
+            } else if section == "Appearance" {
+                appearanceControls
             } else {
                 ForEach(opened.sections[section] ?? []) { field in
                     fieldControl(field)
                 }
             }
             if section == "Appearance" {
-                let displayed = opened.conditions.filter { selection.contains($0.id) }
-                Picker("Inspect condition", selection: $inspectedCondition) {
-                    Text("Choose a displayed condition").tag("")
-                    ForEach(displayed) { Text($0.label).tag($0.id) }
-                }
-                if !inspectedCondition.isEmpty, selection.contains(inspectedCondition) {
-                    Button("Reset Condition") { editor.resetCondition(inspectedCondition) }
-                }
-                Button("Apply Gradient") { Task { await editor.updatePreview(action: "apply_gradient") } }
-                    .disabled(editor.fields["gradient_enabled"] != .flag(true))
-                DisclosureGroup("Batch appearance for displayed conditions") {
-                    Picker("Property", selection: $batchProperty) {
-                        Text("Main color").tag("color")
-                        Text("Line style").tag("linestyle")
-                        Text("Marker").tag("marker")
-                        Text("Standard error color").tag("standard_error_color")
+                PlotBatchAppearance(targets: batchTargets, styleChoices: opened.conditionStyleChoices) { targets, property, value in
+                    Task {
+                        await editor.updatePreview(action: "apply_batch", changes: [property: value], batchTargets: targets)
                     }
-                    TextField("HEX color or style code", text: $batchValue)
-                    Button("Apply to Displayed Conditions") {
-                        let changes = [batchProperty: batchValue]
-                        Task { await editor.updatePreview(action: "apply_batch", changes: changes) }
-                    }.disabled(selection.isEmpty || batchValue.isEmpty)
                 }
+                .id([editor.run, editor.plot, editor.source])
+                .disabled(editor.busy)
             }
             if section == "Transfer & advanced" {
                 HStack {
@@ -549,6 +577,95 @@ private struct PlotOptions: View {
             }
         }
         .textFieldStyle(.roundedBorder)
+        .onChange(of: displayedConditions.map(\.id), initial: true) { _, ids in
+            if !ids.contains(inspectedCondition) { inspectedCondition = ids.first ?? "" }
+        }
+    }
+
+    private var appearanceControls: some View {
+        let fields = opened.sections["Appearance"] ?? []
+        return Group {
+            conditionInspector
+            Divider()
+            if let toggle = fields.first(where: { $0.id == "gradient_enabled" }) {
+                fieldControl(toggle)
+            }
+            if editor.fields["gradient_enabled"] == .flag(true) {
+                ForEach(fields.filter { $0.id.hasPrefix("gradient_") && $0.id != "gradient_enabled" }) { field in
+                    fieldControl(field)
+                }
+                HStack {
+                    Button("Invert Gradient", systemImage: "arrow.up.arrow.down", action: editor.invertGradient)
+                        .help("Swap the colors assigned to the lowest and highest values.")
+                    Button("Apply Gradient") { Task { await editor.updatePreview(action: "apply_gradient") } }
+                        .help("Replace custom colors for the displayed conditions with gradient colors.")
+                }
+            }
+            ForEach(fields.filter {
+                !$0.id.hasPrefix("gradient_") && !["condition_styles", "standard_error_colors"].contains($0.id)
+            }) { field in
+                fieldControl(field)
+            }
+        }
+    }
+
+    private var displayedConditions: [PlotCondition] {
+        opened.conditions.filter { selection.contains($0.id) }
+    }
+
+    private var batchTargets: [PlotBatchAppearance.Target] {
+        let styles = mapping("condition_styles")
+        let errors = mapping("standard_error_colors")
+        return displayedConditions.map { condition in
+            let style: String?
+            if case .text(let text) = styles[condition.id] { style = text } else { style = nil }
+            let errorColor: String?
+            if case .text(let text) = errors[condition.id] { errorColor = text } else { errorColor = nil }
+            return PlotBatchAppearance.Target(id: condition.id,
+                label: condition.label.split(separator: "\n").joined(separator: " · "),
+                hasLine: condition.hasLine, style: style, errorColor: errorColor)
+        }
+    }
+
+    private var conditionInspector: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Individual Condition Appearance").font(.headline).accessibilityAddTraits(.isHeader)
+            if let condition = displayedConditions.first(where: { $0.id == inspectedCondition }) {
+                Picker("Inspect Condition Appearance", selection: $inspectedCondition) {
+                    ForEach(displayedConditions) { item in
+                        Text(item.label.split(separator: "\n").joined(separator: " · ")).tag(item.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(condition.label).font(.callout.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                conditionStyleFields(condition)
+                    .id(condition.id)
+            } else {
+                Text(opened.conditions.isEmpty ? "This plot has no filterable conditions."
+                     : "Include a condition to edit its appearance.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func conditionStyleFields(_ condition: PlotCondition) -> some View {
+        let canStyle = mapping("condition_styles")[condition.id] != nil
+        let canStyleError = mapping("standard_error_colors")[condition.id] != nil
+        if canStyle {
+            PlotConditionStyleFields(style: conditionText("condition_styles", id: condition.id),
+                                     hasLine: condition.hasLine, choices: opened.conditionStyleChoices)
+        } else {
+            Text("This condition uses shared artists. Edit their styles under Transfer & advanced.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if canStyleError {
+            PlotHexField(title: "StdE color", hex: conditionText("standard_error_colors", id: condition.id))
+        }
+        if canStyle || canStyleError {
+            Button("Reset Condition") { editor.resetCondition(condition.id) }
+        }
     }
 
     private var axisControls: some View {
@@ -597,7 +714,7 @@ private struct PlotOptions: View {
                 LabeledContent(field.label) { TextField(field.label, text: textBinding(key)).labelsHidden() }
             }
         case .flag:
-            Toggle(field.label, isOn: Binding(
+            Toggle(key == "gradient_enabled" ? "Use Gradient" : field.label, isOn: Binding(
                 get: { editor.fields[key] == .flag(true) },
                 set: { editor.change(key, to: .flag($0)) }))
         case .number:
@@ -668,37 +785,51 @@ private struct PlotOptions: View {
                 }
             }
             ForEach(opened.conditions) { condition in
-                Toggle(condition.label, isOn: Binding(
-                    get: { selection.contains(condition.id) },
-                    set: { value in
-                        var next = selection
-                        if value { next.insert(condition.id) } else { next.remove(condition.id) }
-                        select(next)
-                    }))
-            }
-        }
-    }
-
-    private func mappingControl(_ field: Choice) -> some View {
-        let key = field.id
-        let options = opened.labelOptions[key]
-        return DisclosureGroup(field.label) {
-            ForEach(options ?? mapping(key).keys.sorted(), id: \.self) { item in
-                if options != nil {
-                    Toggle(item.replacingOccurrences(of: "_", with: " "), isOn: Binding(
-                        get: { mapping(key)[item] == .flag(true) },
-                        set: { setMapped(key, item: item, value: .flag($0)) }))
-                } else if case .text = mapping(key)[item] {
-                    if selection.contains(item), inspectedCondition == item {
-                        TextField(field.label, text: Binding(
-                            get: {
-                                if case .text(let text) = mapping(key)[item] { return text }
-                                return ""
-                            }, set: { setMapped(key, item: item, value: .text($0)) }))
+                let included = selection.contains(condition.id)
+                HStack(alignment: .top) {
+                    Toggle(condition.label, isOn: Binding(
+                        get: { selection.contains(condition.id) },
+                        set: { value in
+                            var next = selection
+                            if value { next.insert(condition.id) } else { next.remove(condition.id) }
+                            select(next)
+                        }))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if included {
+                        Button {
+                            inspectedCondition = condition.id
+                            section = "Appearance"
+                            revealOptions()
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                        }
+                        .help("Edit Appearance")
+                        .accessibilityLabel("Edit appearance for " + condition.label)
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder private func mappingControl(_ field: Choice) -> some View {
+        let key = field.id
+        if let options = opened.labelOptions[key] {
+            DisclosureGroup(field.label) {
+                ForEach(options, id: \.self) { item in
+                    Toggle(item.replacingOccurrences(of: "_", with: " "), isOn: Binding(
+                        get: { mapping(key)[item] == .flag(true) },
+                        set: { setMapped(key, item: item, value: .flag($0)) }))
+                }
+            }
+        }
+    }
+
+    private func conditionText(_ key: String, id: String) -> Binding<String> {
+        Binding(get: {
+            if case .text(let text) = mapping(key)[id] { return text }
+            return ""
+        }, set: { setMapped(key, item: id, value: .text($0)) })
     }
 
     private func mapping(_ key: String) -> [String: PlotValue] {
@@ -788,16 +919,21 @@ private struct PlotWindow: View {
         VStack(alignment: .leading, spacing: 0) {
             HubPaneHeader("Plot settings", icon: "slider.horizontal.3")
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    plotSelection
-                    if let opened = editor.opened, editor.canPreview {
-                        Divider()
-                        PlotOptions(editor: editor, opened: opened)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        plotSelection
+                        if let opened = editor.opened, editor.canPreview {
+                            Divider()
+                            PlotOptions(editor: editor, opened: opened) {
+                                scroll.scrollTo("plotEditorOptions", anchor: .top)
+                            }
+                            .id("plotEditorOptions")
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
             }
             if editor.canPreview {
                 Divider()
@@ -879,22 +1015,10 @@ private struct WorkspaceLifecycle: Decodable {
     let resultsAvailable: Bool
 }
 
-private enum ExperimentPage: String, CaseIterable {
-    case setup = "Set up a new run"
-    case process = "Process a run"
-}
-
-private enum RunPage: String, CaseIterable {
-    case results = "Run hub"
-    case plots = "Edit a plot"
-    case record = "Experiment Record"
-}
-
 private struct DesktopWorkspace: View {
     @StateObject private var editor = Editor()
-    @State private var hub: WorkspaceHub?
-    @State private var experimentPage = ExperimentPage.setup
-    @State private var runPage = RunPage.results
+    @State private var page: WorkspacePage?
+    @State private var lastPageByHub: [WorkspaceHub: WorkspacePage] = [:]
     @State private var lifecycle: WorkspaceLifecycle?
     @State private var lifecycleRun = ""
     @State private var lifecycleWorkspace: URL?
@@ -906,6 +1030,8 @@ private struct DesktopWorkspace: View {
     @State private var searchMessage = ""
     @State private var selectedStudy: String?
     @State private var catalogRevision = 0
+    @State private var libraryRefresh = 0
+    @State private var libraryTarget: LibraryRecordTarget?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -927,13 +1053,12 @@ private struct DesktopWorkspace: View {
         }
         .frame(minWidth: 940, minHeight: 610)
         .task { await editor.restoreWorkspace() }
-        .task(id: LifecycleKey(workspace: editor.workspace, run: editor.run, revision: catalogRevision, hub: hub,
-                               page: experimentPage)) {
+        .task(id: LifecycleKey(workspace: editor.workspace, run: editor.run, revision: catalogRevision, page: page)) {
             lifecycleError = ""
             guard let workspace = editor.workspace else { return }
             if lifecycleWorkspace != workspace || lifecycleRun != editor.run { lifecycle = nil }
             await refreshLifecycle()
-            if hub == .experiment && experimentPage == .process && !editor.run.isEmpty {
+            if page == .process && !editor.run.isEmpty {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(5)) }
                     catch { break }
@@ -947,24 +1072,21 @@ private struct DesktopWorkspace: View {
         let workspace: URL?
         let run: String
         let revision: Int
-        let hub: WorkspaceHub?
-        let page: ExperimentPage
+        let page: WorkspacePage?
     }
 
-    private var showSetup: Bool { hub == .experiment && experimentPage == .setup }
-    private var showRecord: Bool { hub == .run && runPage == .record }
+    private var hub: WorkspaceHub? { page?.hub }
+    private var showSetup: Bool { page == .setup }
+    private var showRecord: Bool { page == .record }
 
     private var workspace: some View {
         HStack(spacing: 0) {
-            if let hub {
-                HubSidebar(current: hub, select: { self.hub = $0 })
-                Divider()
-            }
+            HubSidebar(current: page, select: navigate, openHub: openHub)
+            Divider()
             VStack(spacing: 0) {
                 workspaceHeader
                 Divider()
-                if hub == .experiment { experimentHeader }
-                if hub == .run { tabRow("Run tools", values: RunPage.allCases, selection: $runPage) }
+                if hub == .experiment && (lifecycle != nil || !lifecycleError.isEmpty) { experimentHeader }
                 ZStack {
                     // Keep the draft mounted while users visit Home, another hub, or Process.
                     SetupWorkspace(workspace: editor.workspace, selectedRun: editor.run,
@@ -999,20 +1121,22 @@ private struct DesktopWorkspace: View {
             DisclosureGroup("Search all workspace records", isExpanded: $searchExpanded) {
                 workspaceSearch
             }
-            HStack {
-                Picker("Selected experiment", selection: Binding(get: { editor.run }, set: { id in
-                    Task { await editor.chooseRun(id) }
-                })) {
-                    Text("Choose an experiment").tag("")
-                    ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
-                }.disabled(editor.busy || editor.runs.isEmpty)
-                Button { updateCatalog() } label: {
-                    Label("Refresh experiment list", systemImage: "arrow.clockwise")
-                }.labelStyle(.iconOnly).help("Refresh experiment list").disabled(editor.busy)
-            }
-            if let lifecycle, !lifecycle.status.isEmpty {
-                Text(lifecycle.status + " · " + lifecycle.summary)
-                    .font(.caption).foregroundStyle(.secondary)
+            if page != .recordCompletion {
+                HStack {
+                    Picker("Selected experiment", selection: Binding(get: { editor.run }, set: { id in
+                        Task { await editor.chooseRun(id) }
+                    })) {
+                        Text("Choose an experiment").tag("")
+                        ForEach(editor.runs, id: \.self) { Text($0).tag($0) }
+                    }.disabled(editor.busy || editor.runs.isEmpty)
+                    Button { updateCatalog() } label: {
+                        Label("Refresh experiment list", systemImage: "arrow.clockwise")
+                    }.labelStyle(.iconOnly).help("Refresh experiment list").disabled(editor.busy)
+                }
+                if let lifecycle, !lifecycle.status.isEmpty {
+                    Text(lifecycle.status + " · " + lifecycle.summary)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
@@ -1032,8 +1156,9 @@ private struct DesktopWorkspace: View {
                                     openResults()
                                     Task { await editor.chooseRun(hit.target) }
                                 } else {
-                                    selectedStudy = (hit.kind == "Family study" ? "study:" : "dossier:") + hit.target
-                                    hub = .study
+                                    let isStudy = hit.kind == "Family study"
+                                    selectedStudy = (isStudy ? "study:" : "dossier:") + hit.target
+                                    navigate(isStudy ? .studies : .dossiers)
                                 }
                             } label: {
                                 VStack(alignment: .leading) {
@@ -1096,20 +1221,18 @@ private struct DesktopWorkspace: View {
             if !lifecycleError.isEmpty {
                 Text(lifecycleError).font(.caption).foregroundStyle(.secondary)
             }
-            tabRow("Experiment tools", values: ExperimentPage.allCases, selection: $experimentPage)
         }
         .padding(.horizontal, 20).padding(.vertical, 10)
         .overlay(alignment: .bottom) { Divider() }
     }
 
-    private func tabRow<T: RawRepresentable & Hashable>(_ label: String, values: [T],
-                                                       selection: Binding<T>) -> some View where T.RawValue == String {
-        Picker(label, selection: selection) {
-            ForEach(values, id: \.self) { value in Text(value.rawValue).tag(value) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accessibilityLabel(label)
+    private func navigate(_ destination: WorkspacePage?) {
+        page = destination
+        if let destination { lastPageByHub[destination.hub] = destination }
+    }
+
+    private func openHub(_ hub: WorkspaceHub) {
+        navigate(lastPageByHub[hub] ?? hub.pages.first)
     }
 
     private func refreshLifecycle() async {
@@ -1132,15 +1255,18 @@ private struct DesktopWorkspace: View {
             await editor.refreshRuns(selecting: name)
             catalogRevision += 1
             if openProcess && editor.run == name {
-                hub = .experiment
-                experimentPage = .process
+                navigate(.process)
             }
         }
     }
 
     private func openResults() {
-        hub = .run
-        runPage = .results
+        navigate(.results)
+    }
+
+    private func openLibraryRecord(_ id: String) {
+        libraryTarget = LibraryRecordTarget(id: id)
+        navigate(.libraryRecords)
     }
 
     private var welcome: some View {
@@ -1163,60 +1289,102 @@ private struct DesktopWorkspace: View {
     }
 
     @ViewBuilder private var activeHub: some View {
-        switch hub {
+        switch page {
         case nil:
-            HubHome { hub = $0 }
-        case .experiment:
-            if experimentPage == .process {
-                ProcessingWorkspace(workspace: editor.workspace, run: editor.run,
-                                    configured: lifecycle?.hasConfig == true,
-                                    send: editor.process, onOutputChanged: { updateCatalog() })
+            HubHome(select: openHub)
+        case .setup, .record:
+            EmptyView()
+        case .recordCompletion:
+            ExperimentRecordCompletionWorkspace(catalogRevision: catalogRevision, load: editor.recordCompletion,
+                                                send: editor.experimentRecord).id(editor.workspace)
+        case .process:
+            ProcessingWorkspace(workspace: editor.workspace, run: editor.run,
+                                configured: lifecycle?.hasConfig == true,
+                                send: editor.process, onOutputChanged: { updateCatalog() })
+        case .studyOverview, .dossiers, .syntheses, .studies:
+            studyBrowser(group: page == .studyOverview ? "" : page?.rawValue ?? "")
+        case .maps:
+            CatalogBrowser(workspace: editor.workspace, sidebarMaxWidth: 245,
+                           load: { try await editor.catalog("plasmids") }) { item in
+                PlasmidDetail(item: item, send: editor.library, openLibraryRecord: openLibraryRecord,
+                              prefersAnnotatedMap: true)
             }
-        case .study:
-            CatalogBrowser(workspace: editor.workspace, initialSelection: selectedStudy,
-                           load: { try await editor.catalog("studies") }) { item in
-                VStack(alignment: .leading) {
-                    HStack {
-                        Text(item.title).font(.headline)
-                        Spacer()
-                        Button("Open Markdown") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
-                    }
-                    if let linked = item.runs, !linked.isEmpty {
-                        Menu("Open Linked Run") {
-                            ForEach(linked, id: \.self) { id in
-                                Button(id) {
-                                    openResults()
-                                    Task { await editor.chooseRun(id) }
-                                }.disabled(!editor.runs.contains(id))
-                            }
+        case .genBank:
+            GenBankFilesPage(send: editor.library, openLibraryRecord: openLibraryRecord)
+        case .libraryRecords, .libraryProtocols, .libraryTools, .meltingTemperature,
+             .phusionMix, .taqMix, .dpniMix, .pcr, .touchdownPCR, .dpniDigest, .gibson, .goldenGate:
+            let showingRecords = page == .libraryRecords
+            ZStack {
+                LibraryWorkspace(send: editor.library, refresh: libraryRefresh, requestedRecord: libraryTarget)
+                    .opacity(showingRecords ? 1 : 0)
+                    .allowsHitTesting(showingRecords)
+                    .accessibilityHidden(!showingRecords)
+                if page == .libraryTools {
+                    LibraryToolsMenu { navigate($0) }
+                } else if page == .meltingTemperature {
+                    PrimerTmCalculator(send: editor.library) { libraryRefresh += 1 }
+                } else if let tool = page?.reactionTool {
+                    LibraryReactionTool(tool: tool, send: editor.library) { libraryRefresh += 1 }
+                        .id(tool)
+                } else if !showingRecords, let page {
+                    ContentUnavailableView(page.rawValue, systemImage: page.libraryPageIcon)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        case .results:
+            ResultsBrowser(run: editor.run, send: editor.results).id(editor.run)
+        case .plotGallery:
+            PlotGallery(run: editor.run, revision: catalogRevision, send: editor.results) { plot, version in
+                navigate(.plots)
+                Task { await editor.choosePlot(plot, sourceID: version) }
+            }
+        case .plots:
+            PlotWindow(editor: editor)
+        }
+    }
+
+    private func studyBrowser(group: String) -> some View {
+        CatalogBrowser(workspace: editor.workspace, initialSelection: selectedStudy, sidebarGroup: group,
+                       load: { try await editor.catalog("studies") }) { item in
+            VStack(alignment: .leading) {
+                HStack {
+                    Text(item.title).font(.headline)
+                    Spacer()
+                    Button("Open Markdown") { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) }
+                }
+                if let linked = item.runs, !linked.isEmpty {
+                    Menu("Open Linked Run") {
+                        ForEach(linked, id: \.self) { id in
+                            Button(id) {
+                                openResults()
+                                Task { await editor.chooseRun(id) }
+                            }.disabled(!editor.runs.contains(id))
                         }
                     }
-                    StudyMarkdownPreview(path: item.path, source: item.body, load: editor.studyMarkdown)
-                }.padding()
-            }
-        case .plasmid:
-            CatalogBrowser(workspace: editor.workspace, load: { try await editor.catalog("plasmids") }) { item in
-                PlasmidDetail(item: item)
-            }
-        case .library:
-            LibraryWorkspace(send: editor.library)
-        case .run:
-            switch runPage {
-            case .results:
-                ResultsBrowser(run: editor.run, send: editor.results).id(editor.run)
-            case .plots:
-                PlotWindow(editor: editor)
-            case .record:
-                EmptyView()
-            }
+                }
+                StudyMarkdownPreview(path: item.path, source: item.body, load: editor.studyMarkdown)
+            }.padding()
         }
+    }
+}
+
+@MainActor
+private final class MainHubAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let application = notification.object as? NSApplication,
+              let filename = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
+              let url = Bundle.main.url(forResource: filename, withExtension: nil),
+              let icon = NSImage(contentsOf: url) else { return }
+        application.applicationIconImage = icon
     }
 }
 
 @main
 struct MainHubDesktop: App {
+    @NSApplicationDelegateAdaptor(MainHubAppDelegate.self) private var appDelegate
+
     var body: some Scene {
-        Window("Main Hub", id: "main") {
+        Window(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Main Hub", id: "main") {
             DesktopWorkspace()
         }
         .windowToolbarStyle(.unified)

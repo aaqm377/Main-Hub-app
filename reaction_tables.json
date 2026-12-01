@@ -1,0 +1,298 @@
+{
+  "phusion": {
+    "sheet": "Master Mix (Phusion)",
+    "title": "Vector Amplification - PCR Master Mix (Phusion)",
+    "mode": "mix",
+    "columns": ["Reagent", "Amount (µL)", "Master Mix Volume (µL)"],
+    "rows": [
+      ["A3", "B3", "C3"],
+      ["A4", "B4", "C4"],
+      ["A5", "B5", "C5"],
+      ["A6", "B6", "C6"],
+      ["A7", "B7", "C7"],
+      ["A8", "B8", "C8"],
+      ["A9", "B9", "C9"],
+      ["A10", "B10", "C10"],
+      ["A11", "B11", "C11"]
+    ],
+    "highlightedBatchCells": ["C3", "C4", "C5", "C6"],
+    "summary": [],
+    "settings": [
+      {"label": "Number of Samples", "cell": "D4"},
+      {"label": "Aliquot Total Amount", "cell": "D6"},
+      {"label": "Master Mix per Sample", "cell": "D8"}
+    ],
+    "inputs": {
+      "D4": "integer"
+    },
+    "notes": [],
+    "cells": {
+      "A3": "Nanopure H2O", "B3": 35.5, "C3": "=B3*$D$4*1.1*$D$6/50",
+      "A4": "5x Phusion HF Buffer", "B4": 10, "C4": "=B4*$D$4*1.1*$D$6/50", "D4": 2,
+      "A5": "10mM dNTPs", "B5": 1, "C5": "=B5*$D$4*1.1*$D$6/50",
+      "A6": "DMSO", "B6": 1.5, "C6": "=B6*$D$4*1.1*$D$6/50", "D6": 50,
+      "A7": "F-Primer", "B7": 0.5, "C7": "=B7*$D$4*1.1*$D$6/50",
+      "A8": "R-Primer", "B8": 0.5, "C8": "=B8*$D$4*1.1*$D$6/50", "D8": 48,
+      "A9": "Template DNA", "B9": 0.5, "C9": "=B9*$D$4*1.1*$D$6/50",
+      "A10": "Phusion DNAP", "B10": 0.5, "C10": "=B10*$D$4*1.1*$D$6/50",
+      "A11": "Total", "B11": 50, "C11": "=SUM(C3:C10)"
+    }
+  },
+  "taq": {
+    "sheet": "Master Mix (Taq)",
+    "title": "Vector Amplification - PCR Master Mix (Taq)",
+    "mode": "mix",
+    "columns": ["Reagent", "Amount (µL)", "Master Mix Volume (µL)"],
+    "rows": [
+      ["A3", "B3", "C3"],
+      ["A4", "B4", "C4"],
+      ["A5", "B5", "C5"],
+      ["A6", "B6", "C6"],
+      ["A7", "B7", "C7"],
+      ["A8", "B8", "C8"],
+      ["A9", "B9", "C9"],
+      ["A10", "B10", "C10"]
+    ],
+    "highlightedBatchCells": ["C3", "C4", "C5", "C6", "C7", "C9"],
+    "summary": [],
+    "settings": [
+      {"label": "Number of Samples", "cell": "D4"},
+      {"label": "Aliquot Total Amount", "cell": "D6"},
+      {"label": "Master Mix per Sample", "cell": "D8"}
+    ],
+    "inputs": {
+      "D4": "integer"
+    },
+    "notes": [],
+    "cells": {
+      "A3": "Nanopure H2O", "B3": 21.2, "C3": "=B3*$D$4*1.1*$D$6/25",
+      "A4": "10x DreamTaq Buffer", "B4": 2.5, "C4": "=B4*$D$4*1.1*$D$6/25", "D4": 9,
+      "A5": "10mM dNTPs", "B5": 0.5, "C5": "=B5*$D$4*1.1*$D$6/25",
+      "A6": "F-Primer", "B6": 0.2, "C6": "=B6*$D$4*1.1*$D$6/25", "D6": 25,
+      "A7": "R-Primer", "B7": 0.2, "C7": "=B7*$D$4*1.1*$D$6/25",
+      "A8": "Template DNA", "B8": 0.2, "C8": "=B8*$D$4*1.1*$D$6/25", "D8": 24.8,
+      "A9": "Taq Polymerase", "B9": 0.2, "C9": "=B9*$D$4*1.1*$D$6/25",
+      "A10": "Total", "B10": "=SUM(B3:B9)", "C10": "=SUM(C3:C9)"
+    }
+  },
+  "dpni_mix": {
+    "sheet": "DpnI Mix",
+    "title": "DpnI Digest - Mix",
+    "mode": "reference",
+    "columns": ["Reagent", "Amount (µL)"],
+    "rows": [
+      ["A3", "B3"],
+      ["A4", "B4"],
+      ["A5", "B5"],
+      ["A6", "B6"]
+    ],
+    "summary": [],
+    "settings": [],
+    "inputs": {},
+    "notes": [],
+    "cells": {
+      "A3": "PCR Product", "B3": 44,
+      "A4": "Fast Digest Buffer (10x)", "B4": 5,
+      "A5": "DpnI", "B5": 1,
+      "A6": "Total", "B6": 50
+    }
+  },
+  "pcr": {
+    "sheet": "PCR",
+    "title": "Vector Amplification - Thermocycler Cycling Conditions (PCR)",
+    "mode": "pcr",
+    "columns": ["Repetitions", "Step", "Temperature", "Time"],
+    "rows": [
+      ["F13", "G13", "H13", "I13"],
+      ["F14", "G14", "H14", "I14"],
+      ["F15", "G15", "H15", "I15"],
+      ["F16", "G16", "H16", "I16"],
+      ["F17", "G17", "H17", "I17"],
+      ["F18", "G18", "H18", "I18"]
+    ],
+    "summary": [],
+    "settings": [],
+    "inputs": {
+      "H15": "temperature",
+      "I16": "seconds"
+    },
+    "notes": [],
+    "cells": {
+      "F13": "1x", "G13": "Initial Denature", "H13": "98C", "I13": "30s",
+      "F14": "30x", "G14": "Denature", "H14": "98C", "I14": "10s",
+      "G15": "Annealing", "I15": "30s",
+      "G16": "Extension", "H16": "72C",
+      "F17": "1x", "G17": "Final Extension", "H17": "72C", "I17": "10min",
+      "F18": "1x", "G18": "Hold", "H18": "12C", "I18": "Inf"
+    }
+  },
+  "td_pcr": {
+    "sheet": "TD-PCR",
+    "title": "Vector Amplification - Thermocycler Cycling Conditions (TD-PCR)",
+    "mode": "pcr",
+    "columns": ["Repetitions", "Step", "Temperature", "Time"],
+    "rows": [
+      ["A3", "B3", "C3", "D3"],
+      ["A4", "B4", "C4", "D4"],
+      ["A5", "B5", "C5", "D5"],
+      ["A6", "B6", "C6", "D6"],
+      ["A7", "B7", "C7", "D7"],
+      ["A8", "B8", "C8", "D8"],
+      ["A9", "B9", "C9", "D9"],
+      ["A10", "B10", "C10", "D10"],
+      ["A11", "B11", "C11", "D11"],
+      ["A12", "B12", "C12", "D12"]
+    ],
+    "summary": [],
+    "settings": [],
+    "inputs": {
+      "C5": "temperature",
+      "D6": "seconds",
+      "C8": "temperature",
+      "D9": "seconds"
+    },
+    "notes": ["*Decrease by 1C/cycle until reaching terminal TM from next phase.", "Note: Decrease cycles and adjust temperature accordingly to ensure max temp doesn't exceed 70C and cycle count reaches Tm-5C at the end"],
+    "cells": {
+      "A3": "1x", "B3": "Initial Denature", "C3": "95C", "D3": "3min",
+      "A4": "10-15x", "B4": "Denature", "C4": "95C", "D4": "30s",
+      "B5": "Annealing", "D5": "45s",
+      "B6": "Extension", "C6": "72C",
+      "A7": "20-25x", "B7": "Denature", "C7": "98C", "D7": "30s",
+      "B8": "Annealing", "D8": "45s",
+      "B9": "Extension", "C9": "72C",
+      "A10": "1x", "B10": "Final Extension", "C10": "72C", "D10": "5min",
+      "A11": "1x", "B11": "Halt reaction", "C11": "4C", "D11": "15min",
+      "A12": "1x", "B12": "Hold", "C12": "12C", "D12": "Inf"
+    }
+  },
+  "dpni_digest": {
+    "sheet": "DpnI Digest",
+    "title": "DpnI Digest - Thermocycler Cycling Conditions",
+    "mode": "reference",
+    "columns": ["Step", "Temperature (ºC)", "Time"],
+    "rows": [
+      ["A3", "B3", "C3"],
+      ["A4", "B4", "C4"]
+    ],
+    "summary": [],
+    "settings": [],
+    "inputs": {},
+    "notes": [],
+    "cells": {
+      "A3": "Digest", "B3": "37C", "C3": "30min",
+      "A4": "Inactivation", "B4": "80C", "C4": "5min"
+    }
+  },
+  "gibson": {
+    "sheet": "Gibson Assembly",
+    "title": "Gibson Assembly Calculation Spreadsheet",
+    "mode": "assembly",
+    "columns": ["Fragment Number", "Part Type (insert/backbone)", "Plasmid Length (bp)", "DNA Amount (fmol)", "Amount DNA in Reaction (ng)", "[DNA Stock] (ng/µL)", "Vol. DNA in Reaction (µL)", "Amount Total (µL)"],
+    "rows": [
+      ["A3", "B3", "C3", "D3", "E3", "F3", "G3", "H3"],
+      ["A4", "B4", "C4", "D4", "E4", "F4", "G4", "H4"],
+      ["A5", "B5", "C5", "D5", "E5", "F5", "G5", "H5"],
+      ["A6", "B6", "C6", "D6", "E6", "F6", "G6", "H6"],
+      ["A7", "B7", "C7", "D7", "E7", "F7", "G7", "H7"],
+      ["A8", "B8", "C8", "D8", "E8", "F8", "G8", "H8"],
+      ["A9", "B9", "C9", "D9", "E9", "F9", "G9", "H9"],
+      ["A10", "B10", "C10", "D10", "E10", "F10", "G10", "H10"],
+      ["A11", "B11", "C11", "D11", "E11", "F11", "G11", "H11"]
+    ],
+    "summary": [
+      ["F12", "G12", "H12"],
+      ["F13", "G13", "H13"],
+      ["F14", "G14", "H14"],
+      ["F15", "G15", "H15"]
+    ],
+    "settings": [
+      {"label": "Number of Assemblies (NoA)", "cell": "I4"},
+      {"label": "Aliquot Total Amount", "cell": "I6"},
+      {"label": "Master Mix per Sample", "cell": "I9"}
+    ],
+    "inputs": {
+      "A3": "fragment", "C3": "integer", "D3": "decimal", "F3": "decimal",
+      "A4": "fragment", "C4": "integer", "D4": "decimal", "F4": "decimal", "I4": "integer",
+      "A5": "fragment", "C5": "integer", "D5": "decimal", "F5": "decimal",
+      "A6": "fragment", "C6": "integer", "D6": "decimal", "F6": "decimal",
+      "A7": "fragment", "C7": "integer", "D7": "decimal", "F7": "decimal",
+      "A8": "fragment", "C8": "integer", "D8": "decimal", "F8": "decimal",
+      "A9": "fragment", "C9": "integer", "D9": "decimal", "F9": "decimal",
+      "A10": "fragment", "C10": "integer", "D10": "decimal", "F10": "decimal",
+      "A11": "fragment", "C11": "integer", "D11": "decimal", "F11": "decimal"
+    },
+    "notes": ["for similar sizes, do 1:1 DNA amount ratio; if insert is smaller, use a 1:3 to 1:7 backbone to insert ratio"],
+    "cells": {
+      "A3": 68, "B3": "backbone", "C3": 3904, "D3": 100, "E3": "=(650*C3*D3*(10^-6))", "F3": 69.3, "G3": "=E3/F3", "H3": "=G3*$I$4*1.1",
+      "A4": 69, "B4": "insert", "C4": 159, "D4": 500, "E4": "=(650*C4*D4*(10^-6))", "F4": 120, "G4": "=E4/F4", "H4": "=G4*$I$4*1.1", "I4": 0,
+      "B5": "insert", "C5": 0, "D5": 100, "E5": "=(650*C5*D5*(10^-6))", "F5": 50, "G5": "=E5/F5", "H5": "=G5*$I$4*1.1",
+      "B6": "insert", "C6": 0, "D6": 100, "E6": "=(650*C6*D6*(10^-6))", "F6": 50, "G6": "=E6/F6", "H6": "=G6*$I$4*1.1", "I6": 10,
+      "B7": "insert", "C7": 0, "D7": 100, "E7": "=(650*C7*D7*(10^-6))", "F7": 50, "G7": "=E7/F7", "H7": "=G7*$I$4*1.1",
+      "B8": "insert", "C8": 0, "D8": 100, "E8": "=(650*C8*D8*(10^-6))", "F8": 50, "G8": "=E8/F8", "H8": "=G8*$I$4*1.1",
+      "B9": "insert", "C9": 0, "D9": 100, "E9": "=(650*C9*D9*(10^-6))", "F9": 50, "G9": "=E9/F9", "H9": "=G9*$I$4*1.1", "I9": 5,
+      "B10": "insert", "C10": 0, "D10": 100, "E10": "=(650*C10*D10*(10^-6))", "F10": 50, "G10": "=E10/F10", "H10": "=G10*$I$4*1.1",
+      "B11": "insert", "C11": 0, "D11": 100, "E11": "=(650*C11*D11*(10^-6))", "F11": 50, "G11": "=E11/F11", "H11": "=G11*$I$4*1.1",
+      "F12": "DNA Sum", "G12": "=SUM(G3:G11)", "H12": "=G12*$I$4*1.1",
+      "F13": "dH2O", "G13": "=G15-G14-G12", "H13": "=G13*$I$4*1.1",
+      "F14": "Gibson Assembly Mix (2x)", "G14": 5, "H14": "=G14*$I$4*1.1",
+      "F15": "Total Reaction Volume", "G15": 10
+    }
+  },
+  "golden_gate": {
+    "sheet": "Golden Gate Assembly",
+    "title": "Golden Gate Assembly Calculation Spreadsheet",
+    "mode": "assembly",
+    "columns": ["Fragment Number", "Part Type (insert/backbone)", "Plasmid Length (bp)", "DNA Amount (fmol)", "Amount DNA in Reaction (ng)", "[DNA Stock] (ng/µL)", "Vol. DNA in Reaction (µL)", "Amount Total (µL)"],
+    "rows": [
+      ["A3", "B3", "C3", "D3", "E3", "F3", "G3", "H3"],
+      ["A4", "B4", "C4", "D4", "E4", "F4", "G4", "H4"],
+      ["A5", "B5", "C5", "D5", "E5", "F5", "G5", "H5"],
+      ["A6", "B6", "C6", "D6", "E6", "F6", "G6", "H6"],
+      ["A7", "B7", "C7", "D7", "E7", "F7", "G7", "H7"],
+      ["A8", "B8", "C8", "D8", "E8", "F8", "G8", "H8"],
+      ["A9", "B9", "C9", "D9", "E9", "F9", "G9", "H9"],
+      ["A10", "B10", "C10", "D10", "E10", "F10", "G10", "H10"],
+      ["A11", "B11", "C11", "D11", "E11", "F11", "G11", "H11"]
+    ],
+    "summary": [
+      ["F12", "G12", "H12"],
+      ["F13", "G13", "H13"],
+      ["F14", "G14", "H14"],
+      ["F15", "G15", "H15"],
+      ["F16", "G16", "H16"]
+    ],
+    "settings": [
+      {"label": "Number of Assemblies (NoA)", "cell": "I4"},
+      {"label": "Aliquot Total Amount", "cell": "I6"},
+      {"label": "Master Mix per Sample", "cell": "I9"}
+    ],
+    "inputs": {
+      "A3": "fragment", "C3": "integer", "D3": "decimal", "F3": "decimal",
+      "A4": "fragment", "C4": "integer", "D4": "decimal", "F4": "decimal", "I4": "integer",
+      "A5": "fragment", "C5": "integer", "D5": "decimal", "F5": "decimal",
+      "A6": "fragment", "C6": "integer", "D6": "decimal", "F6": "decimal",
+      "A7": "fragment", "C7": "integer", "D7": "decimal", "F7": "decimal",
+      "A8": "fragment", "C8": "integer", "D8": "decimal", "F8": "decimal",
+      "A9": "fragment", "C9": "integer", "D9": "decimal", "F9": "decimal",
+      "A10": "fragment", "C10": "integer", "D10": "decimal", "F10": "decimal",
+      "A11": "fragment", "C11": "integer", "D11": "decimal", "F11": "decimal"
+    },
+    "notes": [],
+    "cells": {
+      "A3": 68, "B3": "backbone", "C3": 4540, "D3": 50, "E3": "=(650*C3*D3*(10^-6))", "F3": 112.5, "G3": "=E3/F3", "H3": "=G3*$I$4*1.1",
+      "A4": 69, "B4": "insert", "C4": 0, "D4": 100, "E4": "=(650*C4*D4*(10^-6))", "F4": 120, "G4": "=E4/F4", "H4": "=G4*$I$4*1.1", "I4": 0,
+      "B5": "insert", "C5": 0, "D5": 100, "E5": "=(650*C5*D5*(10^-6))", "F5": 50, "G5": "=E5/F5", "H5": "=G5*$I$4*1.1",
+      "B6": "insert", "C6": 0, "D6": 100, "E6": "=(650*C6*D6*(10^-6))", "F6": 50, "G6": "=E6/F6", "H6": "=G6*$I$4*1.1", "I6": 20,
+      "B7": "insert", "C7": 0, "D7": 100, "E7": "=(650*C7*D7*(10^-6))", "F7": 50, "G7": "=E7/F7", "H7": "=G7*$I$4*1.1",
+      "B8": "insert", "C8": 0, "D8": 100, "E8": "=(650*C8*D8*(10^-6))", "F8": 50, "G8": "=E8/F8", "H8": "=G8*$I$4*1.1",
+      "B9": "insert", "C9": 0, "D9": 100, "E9": "=(650*C9*D9*(10^-6))", "F9": 50, "G9": "=E9/F9", "H9": "=G9*$I$4*1.1", "I9": 10,
+      "B10": "insert", "C10": 0, "D10": 100, "E10": "=(650*C10*D10*(10^-6))", "F10": 50, "G10": "=E10/F10", "H10": "=G10*$I$4*1.1",
+      "B11": "insert", "C11": 0, "D11": 100, "E11": "=(650*C11*D11*(10^-6))", "F11": 50, "G11": "=E11/F11", "H11": "=G11*$I$4*1.1",
+      "F12": "DNA Sum", "G12": "=SUM(G3:G11)", "H12": "=G12*$I$4*1.1",
+      "F13": "dH2O", "G13": "=G16-G14-G12-G15", "H13": "=G13*$I$4*1.1",
+      "F14": "T4 DNA Ligase Buffer 10x", "G14": 2, "H14": "=G14*$I$4*1.1",
+      "F15": "GGA Assembly Mix (1:1 Ligase, Restriction Enzyme)", "G15": 1,
+      "F16": "Total Reaction Volume", "G16": 20
+    }
+  }
+}

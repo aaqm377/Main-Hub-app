@@ -26,6 +26,11 @@ private struct RoadmapGraph {
         let kind: String
         let title: String
 
+        var plasmidName: String? {
+            guard kind == "plasmid", !title.isEmpty, title != code else { return nil }
+            return title
+        }
+
         var category: String {
             switch kind {
             case "oligo": "Oligo primer"
@@ -84,12 +89,14 @@ private struct RoadmapGraph {
         self.adjacent = adjacent
 
         let ids = Set(pairOrder.flatMap { [$0.source, $0.target] }).union([record.id])
-        var nodeIndex = Dictionary(uniqueKeysWithValues: items.lazy.filter { ids.contains($0.id) }.map {
+        let relatedIDs = Set(record.related.flatMap { [$0.source, $0.target] })
+        let visibleIDs = ids.union(relatedIDs)
+        var nodeIndex = Dictionary(uniqueKeysWithValues: items.lazy.filter { visibleIDs.contains($0.id) }.map {
             ($0.id, Node(id: $0.id, code: $0.code, kind: $0.kind, title: $0.title))
         })
         nodeIndex[record.id] = current
         nodes = nodeIndex
-        let ordered = nodeIndex.values.sorted {
+        let ordered = nodeIndex.values.filter { ids.contains($0.id) }.sorted {
             $0.code.localizedStandardCompare($1.code) == .orderedAscending
         }.map(\.id)
 
@@ -184,6 +191,10 @@ struct LibraryRoadmap: View {
 
     var body: some View {
         let graph = RoadmapGraph(record: record, items: items, layout: layout)
+        let hasPlasmidNames = graph.groups.contains { group in
+            group.ids.contains { graph.nodes[$0]?.plasmidName != nil }
+        }
+        let cardSize = hasPlasmidNames ? RoadmapDiagram.namedCard : RoadmapDiagram.compactCard
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button { back?() } label: {
@@ -208,13 +219,14 @@ struct LibraryRoadmap: View {
                     ScrollView(graph.edges.isEmpty ? .vertical : [.horizontal, .vertical]) {
                         if graph.edges.isEmpty {
                             VStack(spacing: 14) {
-                                nodeCard(graph.current, current: true)
+                                nodeCard(graph.current, current: true, size: cardSize)
+                                    .help(graph.current.title)
                                 Text("No recorded lineage for this record.")
                                     .font(.callout).foregroundStyle(.secondary)
                             }
                             .frame(width: bounds.size.width, height: max(150, bounds.size.height))
                         } else {
-                            diagram(graph, minimum: bounds.size)
+                            diagram(graph, cardSize: cardSize, minimum: bounds.size)
                         }
                     }
                     .onChange(of: layout, initial: true) { _, selection in
@@ -230,7 +242,7 @@ struct LibraryRoadmap: View {
             .background(Color(nsColor: .controlBackgroundColor))
             if !record.related.isEmpty || !record.issues.isEmpty {
                 Divider()
-                footer
+                footer(graph)
             }
         }
         .onChange(of: record.id, initial: true) { _, _ in
@@ -238,8 +250,8 @@ struct LibraryRoadmap: View {
         }
     }
 
-    private func diagram(_ graph: RoadmapGraph, minimum: CGSize) -> some View {
-        let diagram = RoadmapDiagram(groups: graph.groups, layout: layout, minimum: minimum)
+    private func diagram(_ graph: RoadmapGraph, cardSize: CGSize, minimum: CGSize) -> some View {
+        let diagram = RoadmapDiagram(groups: graph.groups, layout: layout, cardSize: cardSize, minimum: minimum)
         return ZStack(alignment: .topLeading) {
             Canvas { context, _ in
                 diagram.draw(graph.edges, center: graph.center, in: context)
@@ -266,10 +278,10 @@ struct LibraryRoadmap: View {
                     let current = node.id == graph.center
                     Group {
                         if current {
-                            nodeCard(node, current: true)
+                            nodeCard(node, current: true, size: cardSize)
                                 .accessibilityAddTraits(.isSelected)
                         } else {
-                            Button { open(node.id) } label: { nodeCard(node, current: false) }
+                            Button { open(node.id) } label: { nodeCard(node, current: false, size: cardSize) }
                                 .buttonStyle(.plain)
                                 .accessibilityHint("Open this record")
                         }
@@ -283,7 +295,7 @@ struct LibraryRoadmap: View {
         .frame(width: diagram.size.width, height: diagram.size.height)
     }
 
-    private func nodeCard(_ node: RoadmapGraph.Node, current: Bool) -> some View {
+    private func nodeCard(_ node: RoadmapGraph.Node, current: Bool, size: CGSize) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Circle().fill(node.color).frame(width: 7, height: 7).accessibilityHidden(true)
@@ -294,10 +306,12 @@ struct LibraryRoadmap: View {
                         .foregroundStyle(.secondary).accessibilityHidden(true)
                 }
             }
-            Text(node.category).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(node.plasmidName ?? node.category)
+                .font(.caption).foregroundStyle(.secondary)
+                .lineLimit(node.plasmidName == nil ? 1 : 2)
         }
         .padding(.horizontal, 10)
-        .frame(width: RoadmapDiagram.card.width, height: RoadmapDiagram.card.height, alignment: .leading)
+        .frame(width: size.width, height: size.height, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor))
             RoundedRectangle(cornerRadius: 8).fill(node.color.opacity(current ? 0.18 : 0.07))
@@ -323,13 +337,13 @@ struct LibraryRoadmap: View {
         return ([node.title] + adjacent).joined(separator: "\n")
     }
 
-    private var footer: some View {
+    private func footer(_ graph: RoadmapGraph) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if !record.related.isEmpty {
                 DisclosureGroup("Related records (\(record.related.count))", isExpanded: $relatedExpanded) {
                     ViewThatFits(in: .vertical) {
-                        relatedLinks
-                        ScrollView { relatedLinks }.frame(height: 110)
+                        relatedLinks(graph)
+                        ScrollView { relatedLinks(graph) }.frame(height: 110)
                     }
                     .frame(maxHeight: 112)
                 }
@@ -344,14 +358,22 @@ struct LibraryRoadmap: View {
         .background(.bar)
     }
 
-    private var relatedLinks: some View {
+    private func relatedLinks(_ graph: RoadmapGraph) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(record.related) { link in
                 let incoming = link.target == record.id
                 let id = incoming ? link.source : link.target
                 let title = incoming ? link.sourceTitle : link.targetTitle
                 HStack(spacing: 8) {
-                    Button(title) { open(id) }.buttonStyle(.link).font(.callout.monospaced())
+                    Button { open(id) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(.callout.monospaced())
+                            if let name = graph.nodes[id]?.plasmidName {
+                                Text(name).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .buttonStyle(.link)
                     Text(link.label).font(.caption).foregroundStyle(.secondary)
                 }
                 .help(link.origin + " · " + link.field)
@@ -374,19 +396,23 @@ private struct RoadmapDiagram {
         let position: CGPoint
     }
 
-    static let card = CGSize(width: 144, height: 47)
+    static let compactCard = CGSize(width: 144, height: 47)
+    static let namedCard = CGSize(width: 164, height: 60)
 
     let size: CGSize
     let points: [Point]
     let headings: [Heading]
     let vertical: Bool
+    private let cardSize: CGSize
     private let pointsByID: [String: Point]
 
-    init(groups: [RoadmapGraph.Group], layout: LibraryRoadmapLayout, minimum: CGSize) {
+    init(groups: [RoadmapGraph.Group], layout: LibraryRoadmapLayout, cardSize: CGSize, minimum: CGSize) {
         let vertical = layout == .branches
         self.vertical = vertical
+        self.cardSize = cardSize
         let longest = groups.map { $0.ids.count }.max() ?? 1
-        let positions = Self.positions(groupCount: groups.count, longest: longest, layout: layout, minimum: minimum)
+        let positions = Self.positions(groupCount: groups.count, longest: longest, layout: layout,
+                                       cardSize: cardSize, minimum: minimum)
         size = positions.size
         var points: [Point] = []
         var headings: [Heading] = []
@@ -407,11 +433,12 @@ private struct RoadmapDiagram {
         self.pointsByID = Dictionary(uniqueKeysWithValues: points.map { ($0.id, $0) })
     }
 
-    private static func positions(groupCount: Int, longest: Int, layout: LibraryRoadmapLayout, minimum: CGSize)
+    private static func positions(groupCount: Int, longest: Int, layout: LibraryRoadmapLayout,
+                                  cardSize: CGSize, minimum: CGSize)
         -> (size: CGSize, start: CGFloat, step: CGFloat, crossStart: CGFloat, crossStep: CGFloat) {
         let vertical = layout == .branches
-        let mainCard = vertical ? card.height : card.width
-        let crossCard = vertical ? card.width : card.height
+        let mainCard = vertical ? cardSize.height : cardSize.width
+        let crossCard = vertical ? cardSize.width : cardSize.height
         let mainMinimum = vertical ? minimum.height : minimum.width
         let crossMinimum = vertical ? minimum.width : minimum.height
         let step = mainCard + (vertical ? 42 : 57)
@@ -430,7 +457,7 @@ private struct RoadmapDiagram {
     }
 
     func draw(_ edges: [RoadmapGraph.Edge], center: String, in context: GraphicsContext) {
-        let half = (vertical ? Self.card.height : Self.card.width) / 2
+        let half = (vertical ? cardSize.height : cardSize.width) / 2
         for (index, edge) in edges.enumerated() {
             guard let source = pointsByID[edge.id.source], let target = pointsByID[edge.id.target] else { continue }
             let from = vertical ? source.position.y : source.position.x

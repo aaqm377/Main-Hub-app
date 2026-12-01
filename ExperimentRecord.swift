@@ -104,6 +104,9 @@ struct ExperimentRecordWorkspace: View {
     let run: String
     let active: Bool
     let send: (ExperimentRecordRequest) async throws -> ExperimentRecordReply
+    var focus: ExperimentRecordFocus? = nil
+    var onSaved: () -> Void = {}
+    var onDirtyChanged: (Bool) -> Void = { _ in }
 
     @State private var document: ExperimentRecordDocument?
     @State private var texts: [String: String] = [:]
@@ -192,10 +195,11 @@ struct ExperimentRecordWorkspace: View {
             }
         }
         .task(id: active) {
-            if active && !run.isEmpty && document == nil {
+            if active && !run.isEmpty && changes.isEmpty {
                 await perform { installReply(try await send(request("load"))) }
             }
         }
+        .onChange(of: changes.isEmpty, initial: true) { _, clean in onDirtyChanged(!clean) }
         .task(id: markdownDraft) {
             if let draft = markdownDraft { await updateMarkdownPreview(draft) }
         }
@@ -271,24 +275,77 @@ struct ExperimentRecordWorkspace: View {
             Picker("Narrative section", selection: $narrativeSection) {
                 ForEach(document.narrative) { Text($0.name).tag($0.name) }
             }
-            TextEditor(text: Binding(get: { texts[narrativeSection, default: ""] },
-                                     set: { texts[narrativeSection] = $0 }))
-                .id(narrativeSection)
-                .font(.system(.body, design: .monospaced))
-                .frame(height: 235)
-                .frame(maxWidth: .infinity)
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
-                .accessibilityLabel("Narrative Markdown")
+            if case let .gap(gap) = focus, gap.section == narrativeSection {
+                if !gap.guidance.isEmpty { Text(gap.guidance).font(.callout).foregroundStyle(.secondary) }
+                if narrativeSection == "Success criteria" && !gap.fields.isEmpty {
+                    ForEach(gap.fields, id: \.self) { field in
+                        labeledField(field, text: criteriaBinding(field), highlighted: true)
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    DisclosureGroup("Edit Markdown") { narrativeTextEditor }
+                } else {
+                    narrativeTextEditor
+                }
+            } else {
+                narrativeTextEditor
+            }
         }
+    }
+
+    private var narrativeTextEditor: some View {
+        TextEditor(text: Binding(get: { texts[narrativeSection, default: ""] },
+                                 set: { texts[narrativeSection] = $0 }))
+            .id(narrativeSection)
+            .font(.system(.body, design: .monospaced))
+            .frame(height: 235)
+            .frame(maxWidth: .infinity)
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
+            .accessibilityLabel("Narrative Markdown")
+    }
+
+    private func criteriaBinding(_ field: String) -> Binding<String> {
+        let section = "Success criteria"
+        let prefix = "- **\(field):**"
+        func lineIndex(_ lines: [String]) -> Int? {
+            lines.firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix(prefix) }
+        }
+        return Binding(
+            get: {
+                let lines = texts[section, default: ""].components(separatedBy: "\n")
+                guard let index = lineIndex(lines) else { return "" }
+                let value = lines[index].trimmingCharacters(in: .whitespaces).dropFirst(prefix.count)
+                    .trimmingCharacters(in: .whitespaces)
+                return value == "_Not recorded._" ? "" : value
+            },
+            set: { value in
+                let text = texts[section, default: ""]
+                var lines = text.components(separatedBy: "\n")
+                let updated = prefix + " " + value
+                if let index = lineIndex(lines) {
+                    lines[index] = updated
+                    texts[section] = lines.joined(separator: "\n")
+                } else if ["", "_Not recorded._"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    texts[section] = updated
+                } else {
+                    let separator = lines.last?.hasPrefix("- **") == true ? "\n" : "\n\n"
+                    texts[section] = text + separator + updated
+                }
+            }
+        )
     }
 
     private func entryEditor(_ document: ExperimentRecordDocument) -> some View {
         let section = entrySection
         let currentEntries = entries[section, default: []]
         return VStack(alignment: .leading, spacing: 10) {
-            Picker("Structured section", selection: $entrySection) {
+            Picker("Structured section", selection: Binding(
+                get: { entrySection }, set: { entrySection = $0; entryIndex = 0 }
+            )) {
                 ForEach(document.sections) { Text($0.name).tag($0.name) }
-            }.onChange(of: entrySection) { _, _ in entryIndex = 0 }
+            }
+            if case let .gap(gap) = focus, gap.section == section, !gap.guidance.isEmpty {
+                Text(gap.guidance).font(.callout).foregroundStyle(.secondary)
+            }
             if !currentEntries.isEmpty {
                 Picker("Entry", selection: $entryIndex) {
                     ForEach(currentEntries.indices, id: \.self) { index in
@@ -322,16 +379,19 @@ struct ExperimentRecordWorkspace: View {
 
     private func entryFields(_ entry: ExperimentRecordEntry, section: String, index: Int,
                              figures: [ExperimentRecordDocument.Figure]) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let missing = missingFields(section: section, entry: entry.id)
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 12) {
                 labeledField("ID", text: entryBinding(section, index, fallback: entry.id, \.id))
                     .frame(width: 95)
-                labeledField("Title", text: entryBinding(section, index, fallback: entry.title, \.title))
+                labeledField("Title", text: entryBinding(section, index, fallback: entry.title, \.title),
+                             highlighted: missing.contains("Title"))
             }
             ForEach(entry.fields.indices, id: \.self) { fieldIndex in
                 let field = entry.fields[fieldIndex]
                 if field.name == "Evidence", let evidence = entry.evidence {
-                    conclusionEvidence(evidence, section: section, index: index, figures: figures)
+                    conclusionEvidence(evidence, section: section, index: index, figures: figures,
+                                       highlighted: missing.contains("Evidence"))
                 } else {
                     labeledField(field.name, text: Binding(
                         get: { entries[section]?[safe: index]?.fields[safe: fieldIndex]?.value ?? field.value },
@@ -339,7 +399,7 @@ struct ExperimentRecordWorkspace: View {
                             guard let current = entries[section]?[safe: index],
                                   current.fields.indices.contains(fieldIndex) else { return }
                             entries[section]?[index].fields[fieldIndex].value = value
-                        }))
+                        }), highlighted: missing.contains(field.name))
                 }
             }
             Text("Optional notes").font(.callout)
@@ -352,9 +412,16 @@ struct ExperimentRecordWorkspace: View {
         .textFieldStyle(.roundedBorder)
     }
 
-    private func labeledField(_ label: String, text: Binding<String>) -> some View {
+    private func missingFields(section: String, entry: String) -> [String] {
+        guard case let .gap(gap) = focus, gap.section == section,
+              gap.entryID == nil || gap.entryID == entry else { return [] }
+        return gap.fields
+    }
+
+    private func labeledField(_ label: String, text: Binding<String>, highlighted: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.callout).accessibilityHidden(true)
+            Text(label).font(.callout).foregroundStyle(highlighted ? Color.orange : Color.primary)
+                .accessibilityHidden(true)
             TextField("", text: text).accessibilityLabel(label)
         }
     }
@@ -372,12 +439,12 @@ struct ExperimentRecordWorkspace: View {
     }
 
     private func conclusionEvidence(_ evidence: ExperimentRecordEntry.Evidence, section: String, index: Int,
-                                    figures: [ExperimentRecordDocument.Figure]) -> some View {
+                                    figures: [ExperimentRecordDocument.Figure], highlighted: Bool) -> some View {
         let link = entryBinding(section, index, fallback: Optional(evidence), \.evidence)
         return VStack(alignment: .leading, spacing: 8) {
             labeledField("Evidence details", text: Binding(
                 get: { link.wrappedValue?.details ?? "" },
-                set: { link.wrappedValue?.details = $0 }))
+                set: { link.wrappedValue?.details = $0 }), highlighted: highlighted)
             if !figures.isEmpty {
                 DisclosureGroup("Evidence figures for this conclusion") {
                     ForEach(figures) { figure in
@@ -511,6 +578,7 @@ struct ExperimentRecordWorkspace: View {
                 input.token = token
                 input.confirmed = true
                 installReply(try await send(input))
+                onSaved()
                 review = nil
             }
         }
@@ -524,6 +592,7 @@ struct ExperimentRecordWorkspace: View {
                 input.source = sourceID
                 input.caption = caption
                 installReply(try await send(input), keeping: pending)
+                onSaved()
             }
         }
     }
@@ -531,15 +600,33 @@ struct ExperimentRecordWorkspace: View {
     @MainActor private func installReply(_ reply: ExperimentRecordReply,
                                          keeping pending: ExperimentRecordChanges = ExperimentRecordChanges()) {
         guard let newDocument = reply.document else { return }
+        let isFirstLoad = document == nil
         document = newDocument
         texts = newDocument.narrative.reduce(into: [:]) { $0[$1.name] = pending.texts[$1.name] ?? $1.text }
         entries = newDocument.sections.reduce(into: [:]) { $0[$1.name] = pending.entries[$1.name] ?? $1.entries }
         if texts[narrativeSection] == nil { narrativeSection = newDocument.narrative.first?.name ?? "" }
         if entries[entrySection] == nil { entrySection = newDocument.sections.first?.name ?? "" }
         entryIndex = min(entryIndex, max(0, (entries[entrySection]?.count ?? 0) - 1))
+        if isFirstLoad { applyInitialFocus() }
         sourceID = ""
         caption = ""
         message = reply.message ?? ""
+    }
+
+    private func applyInitialFocus() {
+        switch focus {
+        case let .gap(gap) where gap.kind == "entry":
+            page = .entries
+            entrySection = gap.section
+            entryIndex = entries[gap.section]?.firstIndex(where: { $0.id == gap.entryID }) ?? 0
+        case let .gap(gap):
+            page = .narrative
+            narrativeSection = gap.section
+        case .figures:
+            page = .evidence
+        case nil:
+            break
+        }
     }
 
     @MainActor private func perform(_ work: () async throws -> Void) async {

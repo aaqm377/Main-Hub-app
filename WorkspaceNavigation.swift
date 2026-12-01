@@ -7,6 +7,10 @@ enum WorkspaceHub: String, CaseIterable {
     case plasmid = "Plasmid Hub"
     case library = "Library Hub"
 
+    var pages: [WorkspacePage] {
+        WorkspacePage.allCases.filter { $0.hub == self && $0.parent == nil }
+    }
+
     var icon: String {
         switch self {
         case .experiment: "square.grid.3x3"
@@ -34,6 +38,108 @@ enum WorkspaceHub: String, CaseIterable {
         case .study: .indigo
         case .plasmid: .green
         case .library: .orange
+        }
+    }
+}
+
+enum WorkspacePage: String, CaseIterable {
+    case setup = "Set up"
+    case process = "Process"
+    case results = "Results"
+    case plotGallery = "Plots"
+    case plots = "Edit a plot"
+    case record = "Experiment Record"
+    case recordCompletion = "Record Completion"
+    case studyOverview = "All studies"
+    case dossiers = "Family dossiers"
+    case syntheses = "Family syntheses"
+    case studies = "Family studies"
+    case maps = "Plasmid maps"
+    case genBank = "Sequence Viewer"
+    case libraryRecords = "Records"
+    case libraryProtocols = "Protocols"
+    case libraryTools = "Tools"
+    case phusionMix = "Master Mix (Phusion)"
+    case taqMix = "Master Mix (Taq)"
+    case dpniMix = "DpnI Mix"
+    case pcr = "PCR"
+    case touchdownPCR = "TD-PCR"
+    case dpniDigest = "DpnI Digest"
+    case gibson = "Gibson Assembly"
+    case goldenGate = "Golden Gate Assembly"
+    case meltingTemperature = "Melting Temperature (Tₘ) Calculator"
+
+    var hub: WorkspaceHub {
+        switch self {
+        case .setup, .process: .experiment
+        case .results, .plotGallery, .plots, .record, .recordCompletion: .run
+        case .studyOverview, .dossiers, .syntheses, .studies: .study
+        case .maps, .genBank: .plasmid
+        case .libraryRecords, .libraryProtocols, .libraryTools, .meltingTemperature,
+             .phusionMix, .taqMix, .dpniMix, .pcr, .touchdownPCR, .dpniDigest, .gibson, .goldenGate: .library
+        }
+    }
+
+    var parent: Self? {
+        switch self {
+        case .meltingTemperature: .libraryTools
+        default: reactionTool == nil ? nil : .libraryTools
+        }
+    }
+
+    var reactionTool: ReactionTool? {
+        switch self {
+        case .phusionMix: .phusion
+        case .taqMix: .taq
+        case .dpniMix: .dpniMix
+        case .pcr: .pcr
+        case .touchdownPCR: .touchdown
+        case .dpniDigest: .dpniDigest
+        case .gibson: .gibson
+        case .goldenGate: .goldenGate
+        default: nil
+        }
+    }
+
+    var children: [Self] { Self.allCases.filter { $0.parent == self } }
+
+    var sidebarTitle: String { self == .meltingTemperature ? "Tₘ Calculator" : rawValue }
+
+    var libraryPageIcon: String {
+        switch self {
+        case .libraryProtocols: "book.closed"
+        case .pcr, .touchdownPCR, .dpniDigest: "thermometer.medium"
+        case .phusionMix, .taqMix, .dpniMix, .gibson, .goldenGate: "wrench.and.screwdriver"
+        case .meltingTemperature: "thermometer.medium"
+        default: "tray.full"
+        }
+    }
+}
+
+struct LibraryToolsMenu: View {
+    let select: (WorkspacePage) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Tools").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                ForEach(WorkspacePage.libraryTools.children, id: \.self) { page in
+                    Button { select(page) } label: {
+                        HStack {
+                            Label(page.rawValue, systemImage: page.libraryPageIcon)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: 540)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -95,30 +201,112 @@ private struct HubCardStyle: ButtonStyle {
 }
 
 struct HubSidebar: View {
-    let current: WorkspaceHub
-    let select: (WorkspaceHub?) -> Void
+    let current: WorkspacePage?
+    let select: (WorkspacePage?) -> Void
+    let openHub: (WorkspaceHub) -> Void
+
+    @State private var expanded: Set<WorkspaceHub> = []
+    @State private var toolsExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            row("Home", icon: "house", destination: nil)
-            Divider().padding(.vertical, 5)
-            ForEach(WorkspaceHub.allCases, id: \.self) { hub in
-                row(hub.rawValue, icon: hub.icon, destination: hub)
+            row(selected: current == nil, action: { select(nil) }) {
+                Label("Home", systemImage: "house")
             }
-            Spacer()
+            Divider().padding(.vertical, 5)
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(WorkspaceHub.allCases, id: \.self) { hub in
+                            section(hub).id(hub)
+                        }
+                    }
+                }
+                .onChange(of: current, initial: true) { _, page in
+                    guard let page else { return }
+                    if page == .libraryTools || page.parent == .libraryTools { toolsExpanded = true }
+                    if expanded.insert(page.hub).inserted {
+                        reader.scrollTo(page.hub)
+                    } else {
+                        reader.scrollTo(page)
+                    }
+                }
+            }
         }
         .padding(10)
-        .frame(width: 168)
+        .frame(width: 194)
         .frame(maxHeight: .infinity)
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Hub navigation")
     }
 
-    private func row(_ title: String, icon: String, destination: WorkspaceHub?) -> some View {
-        let selected = current == destination
-        return Button { select(destination) } label: {
-            Label(title, systemImage: icon)
+    private func section(_ hub: WorkspaceHub) -> some View {
+        let isExpanded = expanded.contains(hub)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 2) {
+                chevron(hub.rawValue, expanded: isExpanded) {
+                    if isExpanded { expanded.remove(hub) } else { expanded.insert(hub) }
+                }
+
+                row(selected: current?.hub == hub, action: {
+                    expanded.insert(hub)
+                    openHub(hub)
+                }) {
+                    Label(hub.rawValue, systemImage: hub.icon)
+                }
+            }
+            if isExpanded {
+                ForEach(hub.pages, id: \.self) { page in
+                    if page == .libraryTools {
+                        toolsSection
+                    } else {
+                        pageRow(page, indent: 28)
+                    }
+                }
+            }
+        }
+    }
+
+    private var toolsSection: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 2) {
+                chevron("Library Tools", expanded: toolsExpanded) { toolsExpanded.toggle() }
+                pageRow(.libraryTools, indent: 0)
+            }
+            .padding(.leading, 16)
+            if toolsExpanded {
+                ForEach(WorkspacePage.libraryTools.children, id: \.self) { page in
+                    pageRow(page, indent: 50)
+                }
+            }
+        }
+    }
+
+    private func pageRow(_ page: WorkspacePage, indent: CGFloat) -> some View {
+        row(selected: current == page, action: { select(page) }) {
+            Text(page.sidebarTitle).font(.callout)
+        }
+        .padding(.leading, indent)
+        .id(page)
+    }
+
+    private func chevron(_ title: String, expanded: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 30)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel((expanded ? "Collapse " : "Expand ") + title)
+    }
+
+    private func row<LabelContent: View>(selected: Bool, action: @escaping () -> Void,
+                                         @ViewBuilder label: () -> LabelContent) -> some View {
+        Button(action: action) {
+            label()
                 .fontWeight(selected ? .semibold : .regular)
                 .foregroundStyle(selected ? Color.accentColor : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)

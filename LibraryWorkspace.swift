@@ -13,20 +13,42 @@ struct LibraryRequest: Encodable {
     var relation: String?
     var relatedID: String?
     var includeSheet: Bool?
+    var changes: [String: [String: String]]?
+    var tm: PrimerTmInput?
+    var sequenceKey: String?
+    var translation: GenBankTranslationInput?
+    var annotation: GenBankAnnotationInput?
+    var oauthConfiguration: String?
+    var googleCredentials: LibraryGoogleCredentials?
+    var insertCount: Int?
 }
 
 struct LibraryReply: Decodable {
     let items: [LibraryItem]?
     let schemas: [LibrarySchema]?
     let revision: Int?
+    let table: LibraryTableData?
+    let tables: [LibraryTableGroup]?
     let detail: LibraryDetail?
     let importReview: LibraryImportReview?
     let lastImport: LibraryImport?
     let suggestedWorkbook: String?
     let mapWarning: String?
     let export: LibraryExport?
+    let workbookExport: LibraryWorkbookExport?
     let selectedID: String?
     let message: String?
+    let tmResult: PrimerTmResult?
+    let tmFragment: PrimerTmFragment?
+    let tmCatalog: PrimerTmCatalog?
+    let genbankDocument: GenBankDocument?
+    let genbankFeature: GenBankRecord.Feature?
+    let genbankRestrictions: [GenBankRestrictionEnzyme]?
+    let authorizationURL: URL?
+    let googleCredentials: LibraryGoogleCredentials?
+    let syncReview: LibrarySyncReview?
+    let reactionTable: ReactionTable?
+    let reactionCatalog: ReactionCatalog?
 }
 
 struct LibraryItem: Decodable, Identifiable {
@@ -74,10 +96,29 @@ struct LibraryExport: Decodable {
     let rowCount: Int
 }
 
+struct LibraryWorkbookExport: Decodable {
+    let filename: String
+    let data: Data
+    let templatePath: String
+    let rowCount: Int
+    let sheetCount: Int
+}
+
 struct LibraryDetail: Decodable, Identifiable {
     struct Field: Decodable, Identifiable {
         let id: String
         let value: String
+        let readOnly: Bool?
+        let boldSuffix: String?
+
+        var formattedValue: Text {
+            guard let boldSuffix, value.hasSuffix(boldSuffix) else { return Text(value) }
+            var sequence = AttributedString(String(value.dropLast(boldSuffix.count)))
+            var annealing = AttributedString(boldSuffix)
+            annealing.inlinePresentationIntent = .stronglyEmphasized
+            sequence.append(annealing)
+            return Text(sequence)
+        }
     }
 
     struct Issue: Decodable, Identifiable {
@@ -129,17 +170,33 @@ struct LibraryDetail: Decodable, Identifiable {
     let editable: Bool
 }
 
+struct LibraryRecordTarget: Equatable {
+    let id: String
+    private let visit = UUID()
+}
+
 struct LibraryWorkspace: View {
     let send: (LibraryRequest) async throws -> LibraryReply
+    let refresh: Int
+    let requestedRecord: LibraryRecordTarget?
 
     @State private var catalog: LibraryReply?
+    @State private var handledRecord: LibraryRecordTarget?
     @State private var detail: LibraryDetail?
     @State private var selection: String?
+    @State private var recordPageOrigin: String?
     @State private var query = ""
     @State private var category = ""
     @State private var unresolvedOnly = false
     @State private var mode = Page.details
+    @AppStorage("MainHubLibraryInventoryLayout") private var inventoryLayout = InventoryLayout.list
     @AppStorage("MainHubLibraryRoadmapLayout") private var roadmapLayout = LibraryRoadmapLayout.stages
+    @State private var tables: [LibraryTableGroup] = []
+    @State private var expandedTableGroups: [String: Bool] = [:]
+    @State private var loadedTableKey: TableKey?
+    @State private var tableError = ""
+    @State private var tableDraft: TableDraft?
+    @State private var confirmTableSave = false
     @State private var roadmapHistory: [RoadmapVisit] = []
     @State private var modal: Modal?
     @State private var notice = ""
@@ -148,18 +205,22 @@ struct LibraryWorkspace: View {
     @State private var busy = false
 
     private enum Page: String {
-        case details = "Details", roadmap = "Roadmap", svg = "SVG"
+        case details = "Details", roadmap = "Roadmap", svg = "SVG", sequence = "GenBank"
+    }
+
+    private enum InventoryLayout: String {
+        case list = "List", table = "Table"
     }
 
     private enum Modal: Identifiable {
-        case create, edit(LibraryDetail), link(LibraryDetail), importWorkbook(LibraryImportReview)
+        case edit(LibraryDetail), link(LibraryDetail), importWorkbook(LibraryImportReview), sync
 
         var id: String {
             switch self {
-            case .create: "new"
             case .edit(let detail): "edit:" + detail.id
             case .link(let detail): "link:" + detail.id
             case .importWorkbook(let review): review.token
+            case .sync: "sheets-sync"
             }
         }
     }
@@ -167,6 +228,27 @@ struct LibraryWorkspace: View {
     private struct SelectionKey: Equatable {
         let id: String?
         let revision: Int?
+    }
+
+    private struct TableKey: Equatable {
+        let category: String
+        let revision: Int?
+    }
+
+    private struct TableDraft {
+        let category: String
+        let revision: Int
+        var newRow: LibraryTable.NewRow?
+        var changes: [String: [String: String]] = [:]
+
+        var newFields: [String: String] { newRow.flatMap { changes[$0.id] } ?? [:] }
+        var newCode: String {
+            guard let newRow else { return "" }
+            return newFields[newRow.idField, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var canSave: Bool { newRow == nil ? !changes.isEmpty : !newCode.isEmpty }
+        var cellCount: Int { changes.values.reduce(0) { $0 + $1.count } }
+        var changedRecords: String { changes.count == 1 ? "1 record" : "\(changes.count) records" }
     }
 
     private struct RoadmapVisit {
@@ -177,56 +259,152 @@ struct LibraryWorkspace: View {
     }
 
     var body: some View {
+        ZStack {
+            // Keep the inventory and its scroll position alive behind the record page.
+            inventoryPage
+                .opacity(showingRecordPage ? 0 : 1)
+                .allowsHitTesting(!showingRecordPage)
+                .accessibilityHidden(showingRecordPage)
+            if showingRecordPage {
+                recordPage
+            }
+        }
+        .task(id: refresh) { await perform { try await reload() } }
+        .onChange(of: requestedRecord) { _, _ in followRequestedRecord() }
+        .task(id: SelectionKey(id: selection, revision: catalog?.revision)) { await loadDetail() }
+        .sheet(item: $modal, content: sheet)
+        .alert(tableDraft?.newRow == nil ? "Save table changes?" : "Save new record?",
+               isPresented: $confirmTableSave, presenting: tableDraft) { draft in
+            Button("Cancel", role: .cancel) {}
+            Button(draft.newRow == nil ? "Save Changes" : "Add Record") { Task { await saveTable(draft) } }
+        } message: { draft in
+            if draft.newRow != nil {
+                Text("Add \(draft.newCode) to \(categoryName(draft.category)).")
+            } else {
+                let cells = draft.cellCount == 1 ? "1 cell" : "\(draft.cellCount) cells"
+                Text("Save \(cells) in \(draft.changedRecords) to Library Hub.")
+            }
+        }
+    }
+
+    private var showingRecordPage: Bool {
+        recordPageOrigin != nil && selection != nil && tableDraft == nil
+    }
+
+    private var inventoryPage: some View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            HSplitView {
-                inventory.frame(minWidth: 225, idealWidth: 280, maxWidth: 355)
-                if let detail, detail.id == selection, detail.revision == catalog?.revision {
-                    detailPane(detail)
-                        .frame(minWidth: 410, maxWidth: .infinity, maxHeight: .infinity)
-                } else if !detailError.isEmpty {
-                    ContentUnavailableView("Record unavailable", systemImage: "exclamationmark.circle",
-                                           description: Text(detailError))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if selection != nil {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ContentUnavailableView("Select a library record", systemImage: "tray.full")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            inventoryControls
+            Divider()
+            if inventoryLayout == .table {
+                VSplitView {
+                    inventoryTable.frame(minHeight: 120, idealHeight: 250, maxHeight: .infinity)
+                    if selection != nil && tableDraft == nil && !showingRecordPage {
+                        recordContent.frame(minHeight: 195, maxHeight: .infinity)
+                    }
+                }
+            } else {
+                HSplitView {
+                    inventory.frame(minWidth: 225, idealWidth: 280, maxWidth: 355)
+                    if !showingRecordPage {
+                        recordContent.frame(minWidth: 410, maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
         }
-        .task { await perform { try await reload() } }
-        .task(id: SelectionKey(id: selection, revision: catalog?.revision)) { await loadDetail() }
-        .sheet(item: $modal, content: sheet)
+    }
+
+    private var recordPage: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: returnToInventory) {
+                    Label(inventoryLayout == .table ? "Back to Table" : "Back to List",
+                          systemImage: "chevron.left")
+                }
+                messages
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(.bar)
+            Divider()
+            recordContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder private var recordContent: some View {
+        if let detail, detail.id == selection, detail.revision == catalog?.revision {
+            detailPane(detail)
+        } else if !detailError.isEmpty {
+            ContentUnavailableView("Record unavailable", systemImage: "exclamationmark.circle",
+                                   description: Text(detailError))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if selection != nil {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView("Select a library record", systemImage: "tray.full")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     private var toolbar: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
+                Button { modal = .sync } label: {
+                    Label("Sync…", systemImage: "arrow.triangle.2.circlepath")
+                }.help("Sync Records with the Freezer Strain List in Google Sheets")
                 Button("Import Workbook…", action: chooseWorkbook)
+                Button("Export Workbook…", action: exportWorkbook)
                 if catalog?.lastImport == nil, let path = catalog?.suggestedWorkbook {
                     Button("Import freezer workbook") { reviewWorkbook(path) }
                 }
-                Button("New Record…") { modal = .create }.buttonStyle(.borderedProminent)
-                    .disabled(catalog?.schemas?.isEmpty != false)
+                newRecordAction
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 Button { Task { await perform { try await reload() } } } label: {
                     Label("Refresh Library", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                 }.help("Refresh Library")
-            }.disabled(busy)
+            }.disabled(busy || tableDraft != nil)
             if let last = catalog?.lastImport {
                 Text("Last import · " + last.name + " · " + String(last.records) + " rows")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let warning = catalog?.mapWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
-            if !notice.isEmpty { Text(notice).font(.callout).textSelection(.enabled) }
-            if !error.isEmpty { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+            messages
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.bar)
+    }
+
+    @ViewBuilder private var messages: some View {
+        if !notice.isEmpty { Text(notice).font(.callout).textSelection(.enabled) }
+        if !error.isEmpty { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+    }
+
+    @ViewBuilder private var newRecordAction: some View {
+        if category.isEmpty {
+            Menu("New Record…") {
+                ForEach(catalog?.schemas ?? []) { schema in
+                    Button(schema.label) { startNewRecord(in: schema.id) }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(catalog?.schemas?.isEmpty != false)
+        } else {
+            Button("New Record") { startNewRecord(in: category) }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+
+    private func startNewRecord(in kind: String) {
+        guard let schema = catalog?.schemas?.first(where: { $0.id == kind }),
+              let revision = catalog?.revision else { return }
+        category = kind
+        inventoryLayout = .table
+        tableDraft = TableDraft(category: kind, revision: revision, newRow: .init(idField: schema.idField))
+        if !tableError.isEmpty { loadedTableKey = nil }
+        error = ""
+        notice = ""
     }
 
     private var visibleItems: [LibraryItem] {
@@ -237,47 +415,235 @@ struct LibraryWorkspace: View {
         }
     }
 
-    private var inventory: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Search IDs, names, and projects", text: $query).textFieldStyle(.roundedBorder)
-                Picker("Category", selection: $category) {
-                    Text("All categories").tag("")
-                    ForEach(catalog?.schemas ?? []) { schema in Text(schema.label).tag(schema.id) }
+    private var inventoryControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollViewReader { tabs in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 5) {
+                        categoryTab("", title: "All")
+                        ForEach(catalog?.schemas ?? []) { schema in categoryTab(schema.id, title: schema.label) }
+                    }
                 }
+                .scrollIndicators(.hidden)
+                .onChange(of: category) { _, value in tabs.scrollTo(value) }
+            }
+            .disabled(tableDraft != nil)
+            HStack(spacing: 12) {
+                TextField("Search IDs, names, and projects", text: $query).textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 125, maxWidth: 310)
                 Toggle("Unresolved links only", isOn: $unresolvedOnly).toggleStyle(.checkbox)
                 Text("\(visibleItems.count) records").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Picker("Inventory view", selection: $inventoryLayout) {
+                    Text(InventoryLayout.list.rawValue).tag(InventoryLayout.list)
+                    Text(InventoryLayout.table.rawValue).tag(InventoryLayout.table)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 120).disabled(tableDraft != nil)
             }
-            .padding(12)
-            Divider()
-            List(visibleItems, selection: inventorySelection) { item in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(item.code).fontWeight(.semibold)
-                        if item.hasDiagram {
-                            Image(systemName: "photo").foregroundStyle(.secondary).help("Indexed SVG")
-                        }
-                        if item.issueCount > 0 {
-                            Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-                                .help("\(item.issueCount) unresolved references")
-                        }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 9)
+    }
+
+    private func categoryTab(_ id: String, title: String) -> some View {
+        Button {
+            guard category != id else { return }
+            category = id
+            roadmapHistory.removeAll()
+            if !visibleItems.contains(where: { $0.id == selection }) { selection = nil }
+        } label: {
+            Text(title).font(.callout.weight(category == id ? .semibold : .regular))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .foregroundStyle(category == id ? Color.accentColor : Color.primary)
+                .background(Color.accentColor.opacity(category == id ? 0.14 : 0), in: .rect(cornerRadius: 6))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(category == id ? .isSelected : [])
+        .id(id)
+    }
+
+    private var inventory: some View {
+        List(visibleItems, selection: inventorySelection) { item in
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(item.code).fontWeight(.semibold)
+                    if item.hasDiagram {
+                        Image(systemName: "photo").foregroundStyle(.secondary).help("Indexed SVG")
                     }
-                    if item.title != item.code {
-                        Text(item.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    if item.issueCount > 0 {
+                        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                            .help("\(item.issueCount) unresolved references")
                     }
                 }
-                .padding(.vertical, 3).tag(item.id)
-            }.listStyle(.inset)
+                if item.title != item.code {
+                    Text(item.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            .padding(.vertical, 3).tag(item.id)
         }
+        .listStyle(.inset)
+    }
+
+    private var inventoryTable: some View {
+        let key = TableKey(category: category, revision: catalog?.revision)
+        return Group {
+            if key == loadedTableKey, tableError.isEmpty {
+                let visible = Set(visibleItems.map(\.id))
+                if category.isEmpty {
+                    groupedTables(visible: visible)
+                } else if let group = tables.first(where: { $0.id == category }) {
+                    VStack(spacing: 0) {
+                        if group.table.rows.contains(where: \.editable) || tableDraft != nil {
+                            tableActions(kind: category)
+                            Divider()
+                        }
+                        libraryTable(group, rows: group.table.rows.filter { visible.contains($0.id) })
+                    }
+                }
+            } else if key == loadedTableKey {
+                VStack(spacing: 0) {
+                    if tableDraft != nil {
+                        tableActions(kind: category)
+                        Divider()
+                    }
+                    ContentUnavailableView("Table unavailable", systemImage: "exclamationmark.circle",
+                                           description: Text(tableError))
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: key) { await loadTable(key) }
+    }
+
+    private func groupedTables(visible: Set<String>) -> some View {
+        let groups = tables.compactMap { group -> (group: LibraryTableGroup, rows: [LibraryTableData.Row])? in
+            let rows = group.table.rows.filter { visible.contains($0.id) }
+            return rows.isEmpty ? nil : (group, rows)
+        }
+        let selectedKind = catalog?.items?.first { $0.id == (recordPageOrigin ?? selection) }?.kind
+        return ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(groups, id: \.group.id) { group, rows in
+                        let kind = group.id
+                        let title = categoryName(kind)
+                        let expanded = Binding {
+                            expandedTableGroups[kind] ?? (kind == selectedKind || kind == groups.first?.group.id)
+                        } set: { newValue in
+                            if tableDraft == nil { expandedTableGroups[kind] = newValue }
+                        }
+                        DisclosureGroup(isExpanded: expanded) {
+                            if group.table.rows.contains(where: \.editable) {
+                                tableActions(kind: kind)
+                                Divider()
+                            }
+                            libraryTable(group, rows: rows)
+                                .frame(height: min(300, max(158, CGFloat(rows.count) * 27 + 32)))
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text(title).font(.headline)
+                                Text("\(rows.count)").font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 7)
+                        }
+                        .padding(.horizontal, 14)
+                        .id(kind)
+                        Divider()
+                    }
+                }
+            }
+            .overlay {
+                if groups.isEmpty {
+                    ContentUnavailableView("No matching records", systemImage: "tablecells")
+                }
+            }
+            .onChange(of: selectedKind) { _, kind in
+                if let kind, expandedTableGroups[kind] != true {
+                    expandedTableGroups[kind] = true
+                    reader.scrollTo(kind)
+                }
+            }
+        }
+    }
+
+    private func libraryTable(_ group: LibraryTableGroup, rows: [LibraryTableData.Row]) -> some View {
+        let editingHere = tableDraft?.category == group.id
+        let newRow = editingHere ? tableDraft?.newRow : nil
+        let draftRows = newRow.map {
+            [LibraryTableData.Row(id: $0.id, editable: true, cells: Array(repeating: "", count: group.table.columns.count),
+                                  boldSequenceSuffix: nil)]
+        } ?? []
+        return LibraryTable(columns: group.table.columns, editors: group.table.editors, rows: draftRows + rows,
+                     editableColumns: newRow == nil ? group.table.editableColumns : group.table.newRecordColumns,
+                     newRow: newRow,
+                     editing: editingHere, changes: editingHere ? tableDraft?.changes ?? [:] : [:],
+                     selection: inventorySelection, onEdit: updateTableCell)
+            .id(group.id)
+            .disabled(busy || (tableDraft != nil && !editingHere))
+    }
+
+    private func tableActions(kind: String) -> some View {
+        HStack(spacing: 10) {
+            if let draft = tableDraft, draft.category == kind {
+                if let newRow = draft.newRow {
+                    Text("New record · \(newRow.idField) required")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(draft.changes.isEmpty ? "Double-click a cell to edit" : "\(draft.changedRecords) edited")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(draft.newRow == nil ? "Discard Edits" : "Discard Record") { tableDraft = nil }
+                Button("Save…") { confirmTableSave = true }
+                    .buttonStyle(.borderedProminent).disabled(!draft.canSave)
+            } else {
+                Spacer()
+                Button("Edit Table") {
+                    if let revision = loadedTableKey?.revision {
+                        tableDraft = TableDraft(category: kind, revision: revision)
+                        error = ""
+                        notice = ""
+                    }
+                }
+                .accessibilityLabel(category.isEmpty ? "Edit \(categoryName(kind)) table" : "Edit Table")
+                .disabled(tableDraft != nil)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .disabled(busy)
+    }
+
+    private func updateTableCell(_ id: String, _ column: String, _ original: String, _ value: String) {
+        guard !busy, var draft = tableDraft else { return }
+        if value == original {
+            draft.changes[id]?[column] = nil
+            if draft.changes[id]?.isEmpty == true { draft.changes[id] = nil }
+        } else {
+            draft.changes[id, default: [:]][column] = value
+        }
+        tableDraft = draft
     }
 
     private var inventorySelection: Binding<String?> {
         Binding {
-            selection
+            recordPageOrigin ?? selection
         } set: { id in
-            if id != selection { roadmapHistory.removeAll() }
-            selection = id
+            guard !showingRecordPage, id != selection else { return }
+            roadmapHistory.removeAll()
+            if let id {
+                selectRecord(id)
+            } else {
+                selection = nil
+            }
         }
+    }
+
+    private func returnToInventory() {
+        recordPageOrigin = nil
+        selection = nil
+        roadmapHistory.removeAll()
     }
 
     private func detailPane(_ record: LibraryDetail) -> some View {
@@ -286,6 +652,13 @@ struct LibraryWorkspace: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(record.code).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Text(categoryName(record.kind)).font(.callout).foregroundStyle(.secondary)
+                    if inventoryLayout == .table && !showingRecordPage {
+                        Spacer()
+                        Button { inventorySelection.wrappedValue = nil } label: {
+                            Label("Close Record", systemImage: "xmark").labelStyle(.iconOnly)
+                        }
+                        .help("Close Record")
+                    }
                 }
                 if record.title != record.code {
                     Text(record.title).font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -295,6 +668,9 @@ struct LibraryWorkspace: View {
                         Text(Page.details.rawValue).tag(Page.details)
                         Text(Page.roadmap.rawValue).tag(Page.roadmap)
                         if record.diagram != nil { Text(Page.svg.rawValue).tag(Page.svg) }
+                        if record.diagram?.genBankResources.isEmpty == false {
+                            Text(Page.sequence.rawValue).tag(Page.sequence)
+                        }
                     }.pickerStyle(.segmented).labelsHidden()
                     Spacer(minLength: 6)
                     Menu("Actions") {
@@ -318,7 +694,13 @@ struct LibraryWorkspace: View {
                                open: openFromRoadmap)
             case .svg:
                 if let diagram = record.diagram {
-                    PlasmidDetail(item: diagram).id(diagram.id)
+                    PlasmidDetail(item: diagram, send: send, openLibraryRecord: openFromSequence).id(diagram.id)
+                } else {
+                    fields(record)
+                }
+            case .sequence:
+                if let diagram = record.diagram, !diagram.genBankResources.isEmpty {
+                    IndexedGenBankView(item: diagram, send: send, openLibraryRecord: openFromSequence).id(diagram.id)
                 } else {
                     fields(record)
                 }
@@ -326,6 +708,7 @@ struct LibraryWorkspace: View {
         }
         .onChange(of: record.diagram?.id, initial: true) { _, diagram in
             if diagram == nil && mode == .svg { mode = .details }
+            if record.diagram?.genBankResources.isEmpty != false && mode == .sequence { mode = .details }
         }
     }
 
@@ -352,7 +735,7 @@ struct LibraryWorkspace: View {
                 ForEach(record.fields.filter { !$0.value.isEmpty }) { field in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(field.id).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        Text(field.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        field.formattedValue.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
@@ -361,13 +744,11 @@ struct LibraryWorkspace: View {
 
     @ViewBuilder private func sheet(_ modal: Modal) -> some View {
         switch modal {
-        case .create:
-            LibraryRecordSheet(schemas: catalog?.schemas ?? [], existing: nil, defaultKind: category) { kind, fields in
-                try await saveRecord(kind: kind, fields: fields, existing: nil)
-            }
         case .edit(let existing):
-            LibraryRecordSheet(schemas: catalog?.schemas ?? [], existing: existing, defaultKind: existing.kind) { kind, fields in
-                try await saveRecord(kind: kind, fields: fields, existing: existing)
+            let idField = catalog?.schemas?.first { $0.id == existing.kind }?.idField
+            LibraryRecordSheet(record: existing, idField: idField) { fields in
+                try await applyEdit(LibraryRequest(action: "save", id: existing.id, kind: existing.kind,
+                                                   fields: fields, revision: existing.revision))
             }
         case .link(let record):
             LibraryLinkSheet(record: record, items: catalog?.items ?? []) { relation, peer in
@@ -381,6 +762,13 @@ struct LibraryWorkspace: View {
                 notice = result.message ?? ""
                 modalDismiss()
             }
+        case .sync:
+            LibrarySyncSheet(send: send) { message in
+                notice = message
+                modalDismiss()
+                await perform { try await reload() }
+                notice = message
+            }
         }
     }
 
@@ -390,12 +778,27 @@ struct LibraryWorkspace: View {
 
     private func selectRecord(_ id: String) {
         guard let item = catalog?.items?.first(where: { $0.id == id }) else { return }
-        if !visibleItems.contains(where: { $0.id == id }) {
+        if item.kind == "plasmid" && recordPageOrigin == nil && tableDraft == nil {
+            recordPageOrigin = id
+        }
+        if recordPageOrigin == nil && !visibleItems.contains(where: { $0.id == id }) {
             query = ""
             unresolvedOnly = false
             if !category.isEmpty { category = item.kind }
         }
         selection = id
+    }
+
+    private func openFromSequence(_ id: String) {
+        mode = .details
+        selectRecord(id)
+    }
+
+    private func followRequestedRecord() {
+        guard let requestedRecord, handledRecord != requestedRecord,
+              catalog?.items?.contains(where: { $0.id == requestedRecord.id }) == true else { return }
+        handledRecord = requestedRecord
+        openFromSequence(requestedRecord.id)
     }
 
     private func openFromRoadmap(_ id: String) {
@@ -421,7 +824,8 @@ struct LibraryWorkspace: View {
 
     @MainActor private func reload() async throws {
         catalog = try await send(LibraryRequest(action: "catalog"))
-        if let id = selection, catalog?.items?.contains(where: { $0.id == id }) != true { selection = nil }
+        if let id = selection, catalog?.items?.contains(where: { $0.id == id }) != true { returnToInventory() }
+        followRequestedRecord()
     }
 
     @MainActor private func loadDetail() async {
@@ -432,6 +836,46 @@ struct LibraryWorkspace: View {
             if !Task.isCancelled { detail = result.detail }
         } catch {
             if !Task.isCancelled { detailError = error.localizedDescription }
+        }
+    }
+
+    @MainActor private func loadTable(_ key: TableKey) async {
+        guard key.revision != nil, key != loadedTableKey else { return }
+        do {
+            let result = try await send(LibraryRequest(action: "table", kind: key.category))
+            guard !Task.isCancelled else { return }
+            if result.revision != key.revision {
+                try await reload()
+                return
+            }
+            tables = result.tables ?? result.table.map { [LibraryTableGroup(id: key.category, table: $0)] } ?? []
+            tableError = ""
+            loadedTableKey = key
+        } catch {
+            if !Task.isCancelled {
+                tables = []
+                tableError = error.localizedDescription
+                loadedTableKey = key
+            }
+        }
+    }
+
+    @MainActor private func saveTable(_ draft: TableDraft) async {
+        await perform {
+            let request = draft.newRow != nil
+                ? LibraryRequest(action: "create_table", kind: draft.category, fields: draft.newFields,
+                                 revision: draft.revision)
+                : LibraryRequest(action: "save_table", kind: draft.category,
+                                 revision: draft.revision, changes: draft.changes)
+            let reply = try await send(request)
+            tableDraft = nil
+            notice = reply.message ?? "Saved table changes."
+            try await reload()
+            if let id = reply.selectedID {
+                mode = .details
+                roadmapHistory.removeAll()
+                selectRecord(id)
+            }
         }
     }
 
@@ -448,11 +892,6 @@ struct LibraryWorkspace: View {
                 if let review = response.importReview { modal = .importWorkbook(review) }
             }
         }
-    }
-
-    private func saveRecord(kind: String, fields: [String: String], existing: LibraryDetail?) async throws {
-        try await applyEdit(LibraryRequest(action: "save", id: existing?.id, kind: kind, fields: fields,
-                                           revision: existing?.revision ?? catalog?.revision))
     }
 
     @MainActor private func applyEdit(_ input: LibraryRequest) async throws {
@@ -483,6 +922,35 @@ struct LibraryWorkspace: View {
                         notice = "Exported \(output.rowCount) rows for \(output.sheet)."
                     }
                 }
+            }
+        }
+    }
+
+    private func exportWorkbook() {
+        Task {
+            await perform {
+                guard let type = UTType(filenameExtension: "xlsx") else { return }
+                var template = catalog?.suggestedWorkbook
+                if template.map({ FileManager.default.fileExists(atPath: $0) }) != true {
+                    let choose = NSOpenPanel()
+                    choose.title = "Choose the freezer workbook template"
+                    choose.allowedContentTypes = [type]
+                    guard choose.runModal() == .OK else { return }
+                    template = choose.url?.path
+                }
+                let reply = try await send(LibraryRequest(action: "export_workbook", path: template))
+                guard let output = reply.workbookExport else { return }
+                let panel = NSSavePanel()
+                panel.allowedContentTypes = [type]
+                panel.nameFieldStringValue = output.filename
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                if url.resolvingSymlinksInPath().standardizedFileURL ==
+                    URL(fileURLWithPath: output.templatePath).resolvingSymlinksInPath().standardizedFileURL {
+                    error = "Choose a new filename for the workbook export."
+                    return
+                }
+                try output.data.write(to: url, options: .atomic)
+                notice = "Exported \(output.rowCount) Library records across \(output.sheetCount) catalog tabs."
             }
         }
     }

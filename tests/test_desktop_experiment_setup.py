@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from functions.main_hub.integrated_setup import CONTROL_OPTIONS, REFERENCE_OPTIONS, SELECTION_OPTIONS
 from processing_engine import ProcessingSession
 from setup_engine import SetupSession
 
@@ -28,6 +29,18 @@ class DesktopExperimentSetupTests(unittest.TestCase):
                            plateFormat=12, plateCount=1, plateType="Exposure")
         config = self.setup("build_yaml", modules=self.setup("catalog")["defaultModules"])
         return draft["name"], config["yaml"]
+
+    def test_plate_well_dropdown_choices_follow_shared_setup_options(self):
+        self.assertEqual(self.setup("catalog")["layoutChoices"], {
+            "selection": SELECTION_OPTIONS,
+            "control": CONTROL_OPTIONS,
+            "reference": REFERENCE_OPTIONS,
+        })
+        self.create_draft()
+        choices = {"selection": "kan/amp", "control": "positive", "reference": "ref"}
+        self.setup("edit_wells", wells=["A1", "A2"], values=choices)
+        returned = self.setup("select_wells", wells=["A1", "A2"])["wellValues"]
+        self.assertEqual({field: returned[field] for field in choices}, choices)
 
     def test_plate_clipboard_edit_and_rename_keep_canonical_run_data(self):
         name, yaml = self.create_draft()

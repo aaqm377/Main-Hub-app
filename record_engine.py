@@ -1,5 +1,6 @@
 """Native Run Hub access to the shared record and evidence services."""
 
+from dataclasses import asdict
 from hashlib import sha256
 from uuid import uuid4
 
@@ -31,6 +32,7 @@ from functions.experiment_records.record_editor import (
     render_record_update,
     write_record_update,
 )
+from functions.experiment_records.research_records import ENTITY_TEMPLATES, RUN_ID
 
 
 def _evidence_fields(value, available_figures):
@@ -42,9 +44,13 @@ def _evidence_fields(value, available_figures):
 
 
 def _encode_entry(entry, available_figures):
+    fields = list(entry.fields)
+    existing = {field.name for field in fields}
+    required = (*ENTITY_TEMPLATES[entry.section][2], "Status")
+    fields.extend(RecordField(name, "") for name in required if name not in existing)
     encoded = {
         "id": entry.id, "title": entry.title, "notes": entry.notes,
-        "fields": [vars(field) for field in entry.fields],
+        "fields": [vars(field) for field in fields],
     }
     if entry.section == "Conclusions":
         value = next((field.value for field in entry.fields if field.name == "Evidence"), "")
@@ -79,8 +85,43 @@ def _sources(run_path):
 
 class RecordSession:
     def __init__(self, workspace):
+        self.workspace = workspace
         self.root = (workspace / "experiment_data").resolve()
         self.review = None
+
+    def completion(self, run_paths):
+        try:
+            from functions.experiment_records.record_completion import historical_completion_notes, record_gaps
+        except ModuleNotFoundError as error:
+            if error.name != "functions.experiment_records.record_completion":
+                raise
+            raise RecordEditError("Update this experiments workspace to use Record Completion.") from error
+        historical = historical_completion_notes(self.workspace)
+        rows = {}
+        for path in run_paths:
+            run = path.name
+            if not (RUN_ID.fullmatch(run) or (path / f"{run}.md").is_file()):
+                continue
+            try:
+                record, _ = self._load(path)
+            except (OSError, ValueError, KeyError) as error:
+                rows[run] = {
+                    "run": run, "title": run, "status": "unavailable", "figures": 0,
+                    "gaps": [], "companions": [], "history": historical.get(run, []), "error": str(error),
+                }
+                continue
+            canonical = record.canonical_run
+            if canonical not in rows:
+                gaps = record_gaps(record)
+                status = "needsFigures" if not record.figures else "needsInformation" if gaps else "noGaps"
+                rows[canonical] = {
+                    "run": canonical, "title": str(record.metadata.get("title", canonical)), "status": status,
+                    "figures": len(record.figures), "gaps": [asdict(gap) for gap in gaps],
+                    "companions": [], "history": historical.get(canonical, []),
+                }
+            if record.is_mirror:
+                rows[canonical]["companions"].append(run)
+        return sorted(rows.values(), key=lambda row: row["run"])
 
     def _load(self, run_path):
         if run_path.resolve().parent != self.root:

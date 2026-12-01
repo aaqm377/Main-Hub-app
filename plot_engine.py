@@ -16,18 +16,23 @@ from functions.main_hub.condition_presets import condition_presets
 from functions.main_hub.plot_edit_changes import LABELS, SECTION_FIELDS
 from functions.main_hub.family_browser import discover_family_dossiers
 from functions.main_hub.lifecycle import describe_experiment_lifecycle
+from functions.main_hub.plot_gradients import GRADIENT_PALETTES
 from functions.main_hub.plasmid_browser import discover_plasmid_maps
 from functions.main_hub.search import build_workspace_search_index, search_workspace
 from functions.main_hub.synthesis_browser import discover_family_synthesis_snapshots
+from functions.main_hub.views.plot_style_controls import LINE_CHOICES, MARKER_CHOICES
 from functions.plotting.legend_labels import legend_field_options
 from functions.plotting.plot_labels import X_LABEL_FIELDS
 from functions.main_hub.plot_editor import (
+    PlotEditorError,
+    _condition_line_series,
     apply_gradient_to_displayed_conditions,
     apply_master_visual_override,
     list_editable_plot_recipes,
     list_plot_editor_recreation_sources,
     master_visual_override_json,
     plot_editor_conditions,
+    plot_editor_display_fields,
     plot_editor_fields_from_recreation,
     preview_plot_editor,
     save_plot_editor_preview,
@@ -44,9 +49,23 @@ from library_engine import LibrarySession
 
 VISIBLE_FIELDS = {
     section: tuple({"id": field, "label": LABELS.get(field, field.replace("_", " ").capitalize())}
-                   for field in fields if not field.startswith("_"))
+                   for field in fields if not field.startswith("_") and field != "legend_label_fields")
     for section, fields in SECTION_FIELDS.items()
 }
+CONDITION_STYLE_CHOICES = {
+    name: tuple({"id": token, "label": label} for label, token in choices.items())
+    for name, choices in (("line", LINE_CHOICES), ("marker", MARKER_CHOICES))
+}
+
+
+def apply_batch_appearance(plot, fields, targets, changes):
+    if not isinstance(targets, list) or not targets or any(not isinstance(item, str) for item in targets):
+        raise PlotEditorError("Select at least one displayed condition for Batch Appearance.")
+    if not set(targets).issubset(fields["included_conditions"]):
+        raise PlotEditorError("Batch Appearance can only edit displayed conditions.")
+    if not isinstance(changes, dict) or len(changes) != 1:
+        raise PlotEditorError("Choose one appearance property to edit.")
+    return batch_appearance_update(plot, fields, targets, changes)
 
 
 class Session:
@@ -71,6 +90,8 @@ class Session:
             root = (WORKSPACE / "experiment_data").resolve()
             self.runs = {run.name: run for run in discover_runs(root) if run.path.parent == root}
             return list(self.runs)
+        if action == "record_completion":
+            return self.records.completion(run.path for run in self.runs.values())
         if action == "lifecycle":
             selected = self.runs.get(request.get("run"))
             run = describe_run(selected.path) if selected and selected.path.is_dir() and not selected.path.is_symlink() else None
@@ -153,6 +174,7 @@ class Session:
         if source is not None and not source.reusable:
             raise ValueError(source.reuse_error or "This edit cannot be reopened.")
         fields = plot_editor_fields_from_recreation(plot, source)
+        fields["_history_aux"] = {"endpoints": {}}
         if action != "open":
             if request["revision"] != plot.index_sha256:
                 raise ValueError("The baseline changed. Reopen the plot before editing.")
@@ -167,7 +189,7 @@ class Session:
         elif action == "apply_gradient":
             fields = apply_gradient_to_displayed_conditions(plot, fields)
         elif action == "apply_batch":
-            batch = batch_appearance_update(plot, fields, fields["included_conditions"], request["changes"])
+            batch = apply_batch_appearance(plot, fields, request.get("batchTargets"), request.get("changes"))
             fields = batch.fields
             warnings.extend(batch.warnings)
 
@@ -176,14 +198,23 @@ class Session:
         if action != "open":
             token = uuid4().hex
             self.preview = (token, run.name, plot.id, preview)
+        condition_lines = _condition_line_series(plot)
         return {
-            "fields": fields, "versions": versions, "svg": preview.svg,
+            "fields": plot_editor_display_fields(plot, fields, preview.overrides),
+            "versions": versions, "svg": preview.svg,
             "token": token, "revision": plot.index_sha256, "sections": VISIBLE_FIELDS,
-            "conditions": [{"id": item.id, "label": item.label} for item in plot_editor_conditions(plot)],
+            "conditions": [
+                {"id": item.id, "label": item.label,
+                 "hasLine": any(artist.get("role") != "uncertainty"
+                                for artist in condition_lines.get(item.id, ()))}
+                for item in plot_editor_conditions(plot)
+            ],
+            "conditionStyleChoices": CONDITION_STYLE_CHOICES,
             "presets": [{"id": item.id, "label": item.label, "conditions": item.condition_ids}
                         for item in condition_presets(plot.recipe)],
-            "labelOptions": {"x_label_fields": X_LABEL_FIELDS, "legend_label_fields": X_LABEL_FIELDS,
+            "labelOptions": {"x_label_fields": X_LABEL_FIELDS,
                              "legend_identity_fields": legend_field_options(plot.recipe)},
+            "gradientPalettes": GRADIENT_PALETTES,
             "override": master_visual_override_json(plot, preview.overrides),
             "warnings": warnings,
         }

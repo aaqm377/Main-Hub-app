@@ -17,7 +17,7 @@ from functions.main_hub.controller import (
     discover_runs, launch_template_designer,
 )
 from functions.main_hub.integrated_setup import (
-    LAYOUT_FIELDS, build_plate_setup_preview,
+    CONTROL_OPTIONS, LAYOUT_FIELDS, REFERENCE_OPTIONS, SELECTION_OPTIONS, build_plate_setup_preview,
     plate_widget_cells, prepare_well_editor_selection, propose_setup, save_integrated_setup,
 )
 from functions.main_hub.run_rename import plan_run_rename, rename_run
@@ -58,7 +58,9 @@ class SetupSession:
             return {"sources": [r.name for r in sources], "editSources": [r.name for r in sources if r.has_config],
                     "modules": [{"id": m.key, "label": m.label, "stage": m.step,
                                  "description": m.description} for m in modules], "defaultModules": default_modules,
-                    "layoutFields": LAYOUT_FIELDS, "conditionColumns": CONDITION_PLAN_COLUMNS}
+                    "layoutFields": LAYOUT_FIELDS, "conditionColumns": CONDITION_PLAN_COLUMNS,
+                    "layoutChoices": {"selection": SELECTION_OPTIONS, "control": CONTROL_OPTIONS,
+                                      "reference": REFERENCE_OPTIONS}}
 
         if action == "legacy":
             result = launch_template_designer(request["family"], plate_format=request["plateFormat"],

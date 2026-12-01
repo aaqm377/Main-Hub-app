@@ -8,5 +8,4 @@
   it in place with `bash build-check.sh`. The packaging script assigns build
   numbers to Main Hub Check and Main Hub from their shared local counter.
 - Record the change, release version, source status, and verified installed
-  build in the sibling experiments checkout's
-  `docs/engineering/main-hub-versions.md`. Publish the ledger on `main`.
+  build in `docs/release-history.md`. Publish the ledger on this repository's `main` branch.

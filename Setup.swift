@@ -70,6 +70,7 @@ struct SetupReply: Decodable {
     var modules: [Module]?
     var defaultModules: [String: String]?
     var layoutFields: [String]?
+    var layoutChoices: [String: [String]]?
     var conditionColumns: [String]?
     var plates: [Plate]?
     var name: String?
@@ -385,37 +386,35 @@ struct SetupWorkspace: View {
     }
 
     private func conditionTable(editable: Bool) -> some View {
-        let displayed = editable ? rows : savedRows
         return VStack(alignment: .leading) {
             Text("Condition plan").font(.headline)
-            ScrollView(.horizontal) {
-                Grid(alignment: .leading) {
-                    GridRow {
-                        ForEach(catalog.conditionColumns ?? [], id: \.self) { Text($0).font(.caption.bold()).frame(width: 130, alignment: .leading) }
-                    }
-                    ForEach(displayed.indices, id: \.self) { index in
-                        if editable || displayed[index].values.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-                            GridRow {
-                                ForEach(catalog.conditionColumns ?? [], id: \.self) { key in
-                                    if editable {
-                                        TextField(key, text: Binding(get: { rows[index][key] ?? "" },
-                                                                    set: { rows[index][key] = $0 }))
-                                            .textFieldStyle(.roundedBorder).frame(width: 130)
-                                    } else {
-                                        Text(displayed[index][key] ?? "").frame(width: 130, alignment: .leading)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             if editable {
+                ConditionPlanTable(columns: catalog.conditionColumns ?? [], rows: $rows)
+                    .id(draft.name)
                 HStack {
                     Button("Add Condition Row") { rows.append([:]) }
                     Button("Save Condition Plan") { saveConditions() }
                     Button("Export Markdown…") { saveConditions(export: .plainText) }
                     Button("Export CSV…") { saveConditions(export: .commaSeparatedText) }
+                }
+            } else {
+                ScrollView(.horizontal) {
+                    Grid(alignment: .leading) {
+                        GridRow {
+                            ForEach(catalog.conditionColumns ?? [], id: \.self) {
+                                Text($0).font(.caption.bold()).frame(width: 130, alignment: .leading)
+                            }
+                        }
+                        ForEach(savedRows.indices.filter { index in
+                            savedRows[index].values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        }, id: \.self) { index in
+                            GridRow {
+                                ForEach(catalog.conditionColumns ?? [], id: \.self) { key in
+                                    Text(savedRows[index][key] ?? "").frame(width: 130, alignment: .leading)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -464,7 +463,7 @@ struct SetupWorkspace: View {
                 }.padding(.vertical, 6)
             }
             DisclosureGroup("How to select and copy wells") {
-                Text("Drag across a rectangle to select wells. Hold Command or Control to add a region. Use ⌘C and ⌘V while the plate is focused.")
+                Text("Command-click to toggle a well. Drag across a rectangle to select wells, or hold Command or Control while dragging to add a region. Use ⌘C and ⌘V while the plate is focused.")
                     .foregroundStyle(.secondary).padding(.vertical, 6)
             }
             if let current = draft.plates?.first(where: { $0.number == plate }), let last = current.cells.last,
@@ -511,8 +510,7 @@ struct SetupWorkspace: View {
                         get: { checked.contains(field) }, set: { enabled in
                             if enabled { checked.insert(field) } else { checked.remove(field) }
                         })).labelsHidden().toggleStyle(.checkbox)
-                    TextField(label, text: Binding(get: { fields[field] ?? "" }, set: { fields[field] = $0 }), prompt: Text(label))
-                        .accessibilityLabel(label).textFieldStyle(.roundedBorder)
+                    wellValue(field: field, label: label)
                         .disabled(!checked.contains(field))
                 }
             }.disabled(preset == "blank")
@@ -522,6 +520,24 @@ struct SetupWorkspace: View {
                     .disabled(selection.isEmpty || (preset == "custom" && checked.isEmpty))
                 Button("Clear Wells") { layoutAction("clear_wells") }.disabled(selection.isEmpty)
             }
+        }
+    }
+
+    @ViewBuilder private func wellValue(field: String, label: String) -> some View {
+        let binding = Binding(get: { fields[field] ?? "" }, set: { fields[field] = $0 })
+        if let choices = catalog.layoutChoices?[field] {
+            let current = binding.wrappedValue
+            Picker(label, selection: binding) {
+                if !choices.contains(current) {
+                    Text(current).tag(current)
+                }
+                ForEach(choices, id: \.self) { value in
+                    Text(value.isEmpty ? "Not set" : value).tag(value)
+                }
+            }
+        } else {
+            TextField(label, text: binding, prompt: Text(label))
+                .accessibilityLabel(label).textFieldStyle(.roundedBorder)
         }
     }
 
