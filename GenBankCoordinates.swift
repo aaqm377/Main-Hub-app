@@ -58,6 +58,28 @@ struct GenBankCoordinates: Equatable {
         return GenBankRegion(start: sourceIndex(first - 1), count: count)
     }
 
+    func enclosingRegion(for segments: [Range<Int>], circular: Bool) -> GenBankRegion? {
+        let ordered = segments.filter { !$0.isEmpty && $0.lowerBound >= 0 && $0.upperBound <= length }
+            .sorted { $0.lowerBound < $1.lowerBound }
+        guard let first = ordered.first else { return nil }
+        let end = ordered.map(\.upperBound).max() ?? first.upperBound
+        guard circular else { return .init(start: first.lowerBound, count: end - first.lowerBound) }
+
+        // Excluding the largest gap yields the shortest arc containing every segment.
+        var gap = length - end + first.lowerBound
+        var start = first.lowerBound
+        var coveredEnd = first.upperBound
+        for segment in ordered.dropFirst() {
+            let uncovered = segment.lowerBound - coveredEnd
+            if uncovered > gap {
+                gap = uncovered
+                start = segment.lowerBound
+            }
+            coveredEnd = max(coveredEnd, segment.upperBound)
+        }
+        return .init(start: start, count: length - gap)
+    }
+
     func inverted(_ selection: GenBankRegion) -> GenBankRegion? {
         guard selection.count > 0, selection.count < length else { return nil }
         return GenBankRegion(start: wrap(selection.start + selection.count), count: length - selection.count)

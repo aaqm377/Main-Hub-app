@@ -94,6 +94,13 @@ struct GenBankRecord: Decodable, Identifiable {
     var circular: Bool { topology?.lowercased() == "circular" }
     var nameToDisplay: String { accession == name ? name : "\(name) · \(accession)" }
 
+    func selectionRegion(for feature: Feature) -> GenBankRegion? {
+        let spans = feature.segments.compactMap { segment in
+            segment.start < segment.end ? segment.start..<segment.end : nil
+        }
+        return GenBankCoordinates(length: length, origin: 0).enclosingRegion(for: spans, circular: circular)
+    }
+
     func coordinates(for feature: Feature, origin: Int = 0) -> String {
         guard !feature.segments.isEmpty else { return "Unplaced" }
         let coordinates = GenBankCoordinates(length: length, origin: origin)
@@ -372,8 +379,8 @@ private struct GenBankViewer: View {
                             }
                         }
                         Spacer()
-                        if page == .map {
-                            Button("Show Bases") { page = .sequence }.disabled(selection.segments.isEmpty)
+                        if page == .map, let bounds = record.selectionRegion(for: selection) {
+                            Button("Show Bases") { region = bounds; page = .sequence }
                         }
                         if page == .sequence || page == .split {
                             Button("Show Feature") { page = selection.isPrimer ? .primers : .features }
@@ -567,6 +574,7 @@ private struct GenBankViewer: View {
     private func annotationRow(_ feature: GenBankRecord.Feature, record: GenBankRecord) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                region = record.selectionRegion(for: feature)
                 selectedFeature = feature.id
             } label: {
                 HStack {
@@ -590,8 +598,8 @@ private struct GenBankViewer: View {
                 if let oligo = feature.oligo {
                     primerRow(oligo)
                 }
-                if !feature.segments.isEmpty {
-                    Button("Show Bases") { page = .sequence }
+                if let bounds = record.selectionRegion(for: feature) {
+                    Button("Show Bases") { region = bounds; page = .sequence }
                         .controlSize(.small)
                 }
             }

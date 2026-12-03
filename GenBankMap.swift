@@ -229,7 +229,7 @@ struct GenBankMap: View {
     private var selectionSpans: [Range<Int>] { region.map(coordinates.displaySpans) ?? [] }
 
     private func select(_ feature: GenBankRecord.Feature) {
-        if selection != feature.id { region = nil }
+        region = record.selectionRegion(for: feature)
         selection = feature.id
     }
 

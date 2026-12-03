@@ -62,7 +62,8 @@ struct GenBankSequencePane: View {
                 }
                 .onChange(of: selectedFeature, initial: true) { _, id in
                     guard selectionDrag == nil else { return }
-                    let target = record.features.first { $0.id == id }?.segments.first?.start ?? sequenceJump ?? region?.start
+                    let feature = record.features.first { $0.id == id }
+                    let target = feature.flatMap(record.selectionRegion)?.start ?? sequenceJump ?? region?.start
                     if let target {
                         scroll.scrollTo(coordinates.displayIndex(target) / columns * columns, anchor: .top)
                     }
@@ -503,6 +504,8 @@ struct GenBankSequencePane: View {
                     overhang.map { "5′ overhang · " + $0 }].compactMap { $0 }.joined(separator: "\n")
         let tint = part.feature.tint
         return Button {
+            region = record.selectionRegion(for: part.feature)
+            warning = ""
             selectedFeature = part.feature.id
         } label: {
             ZStack(alignment: .topLeading) {

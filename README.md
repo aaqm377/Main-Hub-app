@@ -148,6 +148,11 @@ under both. A primer's recorded 5′ overhang aligns with the adjacent sequence.
 Matching bases are solid orange and mismatches are hatched orange.
 The **Primers** tab also lists primers related through PCR Fragment records.
 
+Select an annotation in the map, sequence, or feature list to select its base
+range. For an annotation with multiple segments, the selection spans all
+segments and any intervening bases. Circular records use the shortest arc
+that contains all segments.
+
 Drag over the sequence or enter a start and end to select a region and see its
 GC content. Drag either selection handle in either direction. On a circular
 record the handle keeps its role as start or end when it passes the other
