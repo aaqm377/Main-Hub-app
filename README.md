@@ -149,8 +149,11 @@ Matching bases are solid orange and mismatches are hatched orange.
 The **Primers** tab also lists primers related through PCR Fragment records.
 
 Drag over the sequence or enter a start and end to select a region and see its
-GC content. Drag either selection handle to adjust that end, or right-click
-the selection to copy its DNA sequence or reverse complement. **Annotate**
+GC content. Drag either selection handle in either direction. On a circular
+record the handle keeps its role as start or end when it passes the other
+handle. Press **⌘I** to swap the inclusive start and end and select the arc
+between those endpoints on the other side of the plasmid. Right-click the selection to
+copy its DNA sequence or reverse complement. **Annotate**
 saves the selected region with a name and a direction. Directional annotations
 have an arrowhead at the 3′ end. **Translate** shows the selected strand and
 reading frame using the standard genetic code. Its annotation button saves the

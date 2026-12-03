@@ -21,29 +21,13 @@ struct GenBankSelectionResize {
     let initial: GenBankRegion
     let coordinates: GenBankCoordinates
     let circular: Bool
-    var movement = 0
-    var previousIndex: Int?
 
-    mutating func update(to displayed: Int, crossingOrigin: Bool = false) -> GenBankRegion {
-        let original = edge.displayIndex(in: initial, coordinates: coordinates)
-        if crossingOrigin {
-            let length = coordinates.length
-            let delta = displayed - (previousIndex ?? original)
-            movement += abs(delta) > length / 2 ? delta - (delta > 0 ? length : -length) : delta
-            previousIndex = displayed
-        } else {
-            movement = displayed - original
-        }
-        let start = coordinates.displayIndex(initial.start)
-        let end = start + initial.count - 1
-        if edge == .start {
-            let lowerBound = circular ? end - coordinates.length + 1 : 0
-            let updated = max(lowerBound, min(end, start + movement))
-            return .init(start: coordinates.sourceIndex(updated), count: end - updated + 1)
-        }
-        let upperBound = circular ? start + coordinates.length - 1 : coordinates.length - 1
-        let updated = min(upperBound, max(start, end + movement))
-        return .init(start: initial.start, count: updated - start + 1)
+    func region(movingTo displayed: Int) -> GenBankRegion {
+        let start = GenBankSelectionEdge.start.displayIndex(in: initial, coordinates: coordinates)
+        let end = GenBankSelectionEdge.end.displayIndex(in: initial, coordinates: coordinates)
+        let first = edge == .start ? (circular ? displayed : min(displayed, end)) : start
+        let last = edge == .end ? (circular ? displayed : max(displayed, start)) : end
+        return coordinates.region(from: first + 1, through: last + 1, circular: circular) ?? initial
     }
 }
 
@@ -72,6 +56,11 @@ struct GenBankCoordinates: Equatable {
         }
         let count = last >= first ? last - first + 1 : length - first + last + 1
         return GenBankRegion(start: sourceIndex(first - 1), count: count)
+    }
+
+    func inverted(_ selection: GenBankRegion) -> GenBankRegion? {
+        let bounds = displayedBounds(selection)
+        return region(from: bounds.last, through: bounds.first, circular: true)
     }
 
     func displaySpans(_ region: GenBankRegion) -> [Range<Int>] {

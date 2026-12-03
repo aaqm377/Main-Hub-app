@@ -419,10 +419,10 @@ struct GenBankSequencePane: View {
         case let .select(anchor):
             region = coordinates.region(from: min(anchor, end) + 1, through: max(anchor, end) + 1,
                                         circular: record.circular)
-        case .resize(var resize):
+        case let .resize(resize):
             let inset = resize.edge == .start ? baseWidth / 2 - 1 : 1 - baseWidth / 2
             let point = CGPoint(x: event.location.x + inset, y: event.location.y)
-            region = resize.update(to: index(at: point, fallback: end))
+            region = resize.region(movingTo: index(at: point, fallback: end))
         case nil:
             break
         }

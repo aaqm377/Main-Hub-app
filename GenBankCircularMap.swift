@@ -76,12 +76,12 @@ struct GenBankCircularMap: View {
             .frame(width: 15, height: 15).contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named(mapSpace))
                 .onChanged { event in
-                    var edit = resize ?? .init(edge: edge, initial: region, coordinates: coordinates, circular: true)
+                    let edit = resize ?? .init(edge: edge, initial: region, coordinates: coordinates, circular: true)
                     let original = edit.edge.displayIndex(in: edit.initial, coordinates: coordinates)
                     let offset = layout.fraction(at: event.location) - layout.fraction(at: event.startLocation)
                     let index = coordinates.wrap(original + Int((offset * CGFloat(coordinates.length)).rounded()))
-                    resizeRegion(edit.update(to: index, crossingOrigin: true))
                     resize = edit
+                    resizeRegion(edit.region(movingTo: index))
                 }
                 .onEnded { _ in resize = nil })
             .onHover { ($0 ? NSCursor.openHand : NSCursor.arrow).set() }

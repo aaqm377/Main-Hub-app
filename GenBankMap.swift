@@ -202,12 +202,12 @@ struct GenBankMap: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named(linearSpace))
                 .onChanged { event in
-                    var edit = resize ?? .init(edge: edge, initial: region, coordinates: coordinates, circular: false)
+                    let edit = resize ?? .init(edge: edge, initial: region, coordinates: coordinates, circular: false)
                     let original = edit.edge.displayIndex(in: edit.initial, coordinates: coordinates)
                     let delta = Int((event.translation.width / trackWidth * CGFloat(coordinates.length)).rounded())
-                    self.region = edit.update(to: min(coordinates.length - 1, max(0, original + delta)))
-                    selection = nil
                     resize = edit
+                    self.region = edit.region(movingTo: min(coordinates.length - 1, max(0, original + delta)))
+                    selection = nil
                 }
                 .onEnded { _ in resize = nil })
             .onHover { ($0 ? NSCursor.resizeLeftRight : NSCursor.arrow).set() }

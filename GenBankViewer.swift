@@ -432,6 +432,15 @@ private struct GenBankViewer: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                if record.circular, let region, page == .map || page == .sequence || page == .split {
+                    Button("Invert Selection") {
+                        selectedFeature = nil
+                        self.region = GenBankCoordinates(length: record.length, origin: origin).inverted(region)
+                    }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut("i", modifiers: .command)
+                    .help("Swap the start and end of the circular selection (⌘I)")
+                }
                 if !document.warnings.isEmpty {
                     Button { showSourceWarnings.toggle() } label: {
                         Label("GenBank source warnings", systemImage: "exclamationmark.triangle")
