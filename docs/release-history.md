@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.22.0** | **14** | Signed bundle verified. Executable timestamp 2026-12-03 10:51:11 EST. |
-| Main Hub Check | **0.22.0** | **13** | Signed bundle and setup controls verified. Executable timestamp 2026-12-03 10:50:17 EST. |
+| Main Hub | **0.22.1** | **16** | Signed bundle verified. Executable timestamp 2026-12-03 11:11:43 EST. |
+| Main Hub Check | **0.22.1** | **15** | Signed bundle verified. Tested both signal transfers through the installed plot bridge. Executable timestamp 2026-12-03 11:10:53 EST. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-03 | **0.22.1** | Patch | Master Visual Override checks the main chart type. Raw and normalized signal bars can transfer formatting to fold-change bars with different error artists. | Verified using existing RFP plots through Main Hub Check. [Shared override fix](https://github.com/aaqm377/experiments/commit/f557a75) |
 | 2026-12-03 | **0.22.0** | Minor | Setup templates list the layout for each worksheet. Data import maps reader plate numbers only to Readout layouts and keeps wells on separate plates distinct. New setups default to Readout. | Verified in Main Hub Check and with a two-plate reader export. [Shared pipeline and setup](https://github.com/aaqm377/experiments/commit/1f084fe) |
 | 2026-12-01 | **0.21.1** | Patch | Forward Delete and Shift-Backspace clear the Conditions grid selection. Plain Backspace uses standard text editing in the active cell. | Signed builds and automated tests passed. |
 | 2026-12-01 | **0.21.0** | Minor | Enter moves down in Conditions. Paste repeats blocks across selected rows and columns. Backspace clears the range, and Undo and Redo support toolbar buttons and shortcuts. | Verified in Main Hub Check. |
