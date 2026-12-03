@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.23.0** | **18** | Signed bundle verified. Executable timestamp 2026-12-03 11:37:04 EST. |
-| Main Hub Check | **0.23.0** | **17** | Signed bundle verified. Tested circular handle drags and ⌘I in Split view. Executable timestamp 2026-12-03 11:35:23 EST. |
+| Main Hub | **0.23.1** | **21** | Signed bundle verified. Executable timestamp 2026-12-03 13:15:48 EST. |
+| Main Hub Check | **0.23.1** | **20** | Signed bundle verified. Tested ⌘I after dragging and switching sequence records. Executable timestamp 2026-12-03 13:15:30 EST. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-03 | **0.23.1** | Patch | ⌘I reads the current plasmid selection at the time it runs and swaps its displayed endpoints. | Verified after consecutive drags, view changes, and a switch between sequence records of different lengths in Main Hub Check. |
 | 2026-12-03 | **0.23.0** | Minor | Circular selection handles can pass each other while preserving their start or end roles. ⌘I swaps the inclusive endpoints to select the other arc. | Verified in Main Hub Check and with Swift coordinate checks. |
 | 2026-12-03 | **0.22.1** | Patch | Master Visual Override checks the main chart type. Raw and normalized signal bars can transfer formatting to fold-change bars with different error artists. | Verified using existing RFP plots through Main Hub Check. [Shared override fix](https://github.com/aaqm377/experiments/commit/f557a75) |
 | 2026-12-03 | **0.22.0** | Minor | Setup templates list the layout for each worksheet. Data import maps reader plate numbers only to Readout layouts and keeps wells on separate plates distinct. New setups default to Readout. | Verified in Main Hub Check and with a two-plate reader export. [Shared pipeline and setup](https://github.com/aaqm377/experiments/commit/1f084fe) |

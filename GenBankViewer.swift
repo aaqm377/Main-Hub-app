@@ -432,13 +432,18 @@ private struct GenBankViewer: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                if record.circular, let region, page == .map || page == .sequence || page == .split {
+                if record.circular, page == .map || page == .sequence || page == .split {
                     Button("Invert Selection") {
+                        // A keyboard shortcut may reuse this action after the range changes.
+                        guard let current = region,
+                              let activeRecord = document.records.first(where: { $0.id == recordID }),
+                              activeRecord.circular else { return }
+                        region = GenBankCoordinates(length: activeRecord.length, origin: origin).inverted(current)
                         selectedFeature = nil
-                        self.region = GenBankCoordinates(length: record.length, origin: origin).inverted(region)
                     }
                     .buttonStyle(.borderless)
                     .keyboardShortcut("i", modifiers: .command)
+                    .disabled(region == nil)
                     .help("Swap the start and end of the circular selection (⌘I)")
                 }
                 if !document.warnings.isEmpty {
