@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.24.0** | **27** | Signed bundle verified. Executable timestamp 2026-12-03 13:37:53 EST. |
-| Main Hub Check | **0.24.0** | **26** | Signed bundle verified. Tested circular dragging, anchored zoom, and ruler selection. Executable timestamp 2026-12-03 13:37:29 EST. |
+| Main Hub | **0.25.0** | **29** | Signed bundle verified. Executable timestamp 2026-12-03 13:41:50 EST. |
+| Main Hub Check | **0.25.0** | **28** | Signed bundle verified. Tested plain wheel rotation in the map. Executable timestamp 2026-12-03 13:41:42 EST. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-03 | **0.25.0** | Minor | The mouse wheel rotates the circular map. Holding ⌘ while scrolling zooms around the topmost base. | Verified rotation in Main Hub Check and modifier handling with AppKit wheel events. |
 | 2026-12-03 | **0.24.0** | Minor | Circular Annotated Maps rotate by dragging. Zoom enlarges the arc around the base at twelve o’clock. | Verified in Main Hub Check and with Swift geometry checks. |
 | 2026-12-03 | **0.23.3** | Patch | Selecting a GenBank annotation updates the shared sequence range. Circular records select the shortest arc covering every annotated segment. | Verified in Main Hub Check with contiguous and origin-spanning annotations. |
 | 2026-12-03 | **0.23.2** | Patch | ⌘I selects from the base after End through the base before Start. Inverting a whole-plasmid selection clears it. | Verified in Main Hub Check and with Swift coordinate checks across all origins and range lengths in the test fixtures. |

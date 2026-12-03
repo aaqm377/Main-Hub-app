@@ -32,11 +32,11 @@ struct GenBankMap: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Button { zoom = max(1, zoom / 1.35) } label: {
+                Button { scaleZoom(by: 1 / 1.35) } label: {
                     Label("Zoom out", systemImage: "minus.magnifyingglass").labelStyle(.iconOnly)
                 }
                 .disabled(zoom == 1)
-                Button { zoom = min(4, zoom * 1.35) } label: {
+                Button { scaleZoom(by: 1.35) } label: {
                     Label("Zoom in", systemImage: "plus.magnifyingglass").labelStyle(.iconOnly)
                 }
                 .disabled(zoom == 4)
@@ -68,7 +68,7 @@ struct GenBankMap: View {
                                            features: visibleFeatures,
                                            enzymes: restrictionEnzymes, selection: selection,
                                            region: region, sequence: record.sequence, labelPrimers: labelPrimers,
-                                           zoom: zoom,
+                                           zoom: zoom, scaleZoom: scaleZoom,
                                            featureCoordinates: { record.coordinates(for: $0, origin: origin) },
                                            selectFeature: select, selectBase: selectBase,
                                            selectCut: selectDisplayedBase,
@@ -85,6 +85,10 @@ struct GenBankMap: View {
                 }
             }
         }
+    }
+
+    private func scaleZoom(by factor: CGFloat) {
+        zoom = min(4, max(1, zoom * factor))
     }
 
     private var featureList: some View {

@@ -141,8 +141,8 @@ In **Plasmid maps**, indexed plasmids with GenBank sources open in
 files. Circular maps use a numbered base-pair ring, strand-aware feature
 arrows, and clickable labels. Use **Primer labels** to show or hide primer
 names, or open **Annotation list** to search by name. Drag the circular map
-to rotate it, then zoom in to enlarge the arc around the base at twelve
-o’clock. **Fit** shows the whole circle at the current rotation. Click the
+or scroll the mouse wheel over it to rotate it. Hold **⌘** while scrolling
+to zoom in or out around the base at twelve o’clock. **Fit** shows the whole circle at the current rotation. Click the
 ruler to select a base. **Sequence** and **Split** show the
 template and reverse-complement strands. Forward primers appear above the
 template, reverse primers below the reverse complement, and sequence features

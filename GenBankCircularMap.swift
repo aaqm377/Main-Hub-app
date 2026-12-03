@@ -11,6 +11,7 @@ struct GenBankCircularMap: View {
     let sequence: String?
     let labelPrimers: Bool
     let zoom: CGFloat
+    let scaleZoom: (CGFloat) -> Void
     let featureCoordinates: (GenBankRecord.Feature) -> String
     let selectFeature: (GenBankRecord.Feature) -> Void
     let selectBase: (CGFloat) -> Void
@@ -72,8 +73,27 @@ struct GenBankCircularMap: View {
             .frame(width: area.size.width, height: area.size.height)
             .coordinateSpace(name: mapSpace)
         }
+        .background {
+            GenBankMapWheelInput(scroll: handleWheel)
+        }
         .background(paper)
         .clipped()
+    }
+
+    private func handleWheel(_ event: NSEvent) {
+        // Ignore inertia so releasing Command at the end of a zoom does not rotate the map.
+        guard event.momentumPhase.isEmpty else { return }
+        let precise = event.hasPreciseScrollingDeltas
+        let vertical = precise ? event.scrollingDeltaY : event.deltaY
+        let horizontal = precise ? event.scrollingDeltaX : event.deltaX
+        let delta = vertical == 0 ? horizontal : vertical
+        guard delta != 0 else { return }
+        if event.modifierFlags.contains(.command) {
+            scaleZoom(pow(1.35, precise ? delta / 36 : delta))
+        } else {
+            rotation = (rotation + delta * (precise ? 0.006 : .pi / 18))
+                .truncatingRemainder(dividingBy: 2 * .pi)
+        }
     }
 
     private func rotationGesture(_ layout: CircularMapLayout) -> some Gesture {
@@ -154,7 +174,7 @@ struct GenBankCircularMap: View {
                     .allowsHitTesting(false)
             }
         }
-        .help("Click the coordinate ring to select a base. Drag the map to rotate it.")
+        .help("Click to select a base. Drag or scroll to rotate. Hold ⌘ while scrolling to zoom.")
         .accessibilityLabel("Base pair ruler")
     }
 
@@ -395,6 +415,44 @@ struct GenBankCircularMap: View {
                      layout: CircularMapLayout) -> CircularFeatureArc {
         CircularFeatureArc(start: layout.angle(span.lowerBound), end: layout.angle(span.upperBound),
                            center: layout.center, radius: radius, width: width, direction: direction)
+    }
+}
+
+/// Listens only over the visible map, leaving its SwiftUI click and drag targets in place.
+private struct GenBankMapWheelInput: NSViewRepresentable {
+    let scroll: (NSEvent) -> Void
+
+    func makeNSView(context: Context) -> WheelView { WheelView() }
+
+    func updateNSView(_ view: WheelView, context: Context) {
+        view.scroll = scroll
+    }
+
+    final class WheelView: NSView {
+        var scroll: ((NSEvent) -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, let window = self.window, event.window === window, let scroll = self.scroll,
+                      !self.isHiddenOrHasHiddenAncestor,
+                      self.visibleRect.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+                scroll(event)
+                return nil
+            }
+        }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
