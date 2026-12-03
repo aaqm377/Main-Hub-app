@@ -223,7 +223,7 @@ class SetupSession:
     def load_edit(self, path):
         original = self.saved_setup_signature(path)
         result = initialize_setup(mode="edit", edit_source=str(path), proposal=None,
-                                  plate_format=96, plate_count=1, default_plate_type="Exposure",
+                                  plate_format=96, plate_count=1, default_plate_type="Readout",
                                   experiment_root=self.root)
         if original != self.saved_setup_signature(path):
             raise ValueError("The saved setup changed during loading. Load the run again.")

@@ -97,7 +97,7 @@ struct SetupWorkspace: View {
     @State private var source = ""
     @State private var format = 96
     @State private var plateCount = 1
-    @State private var plateType = "Exposure"
+    @State private var plateType = "Readout"
     @State private var plate = 1
     @State private var selection: Set<String> = []
     @State private var fields: [String: String] = [:]
@@ -450,6 +450,8 @@ struct SetupWorkspace: View {
                     plateTypePicker("Type", selection: Binding(get: { current.kind }, set: { layoutAction("plate_type", type: $0) }))
                 }
             }
+            Text("Readout layouts receive reader data. Reader plates are numbered in readout layout order.")
+                .font(.caption).foregroundStyle(.secondary)
             DisclosureGroup("Manage plates") {
                 HStack {
                     plateTypePicker("New plate type", selection: $newPlateType)
