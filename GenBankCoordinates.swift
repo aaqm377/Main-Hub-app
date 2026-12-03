@@ -59,8 +59,8 @@ struct GenBankCoordinates: Equatable {
     }
 
     func inverted(_ selection: GenBankRegion) -> GenBankRegion? {
-        let bounds = displayedBounds(selection)
-        return region(from: bounds.last, through: bounds.first, circular: true)
+        guard selection.count > 0, selection.count < length else { return nil }
+        return GenBankRegion(start: wrap(selection.start + selection.count), count: length - selection.count)
     }
 
     func displaySpans(_ region: GenBankRegion) -> [Range<Int>] {

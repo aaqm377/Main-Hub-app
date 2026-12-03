@@ -444,7 +444,7 @@ private struct GenBankViewer: View {
                     .buttonStyle(.borderless)
                     .keyboardShortcut("i", modifiers: .command)
                     .disabled(region == nil)
-                    .help("Swap the start and end of the circular selection (⌘I)")
+                    .help("Select all bases outside the current range (⌘I)")
                 }
                 if !document.warnings.isEmpty {
                     Button { showSourceWarnings.toggle() } label: {
