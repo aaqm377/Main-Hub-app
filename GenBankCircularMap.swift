@@ -10,12 +10,15 @@ struct GenBankCircularMap: View {
     let region: GenBankRegion?
     let sequence: String?
     let labelPrimers: Bool
+    let zoom: CGFloat
     let featureCoordinates: (GenBankRecord.Feature) -> String
     let selectFeature: (GenBankRecord.Feature) -> Void
     let selectBase: (CGFloat) -> Void
     let selectCut: (Int) -> Void
     let resizeRegion: (GenBankRegion) -> Void
     let showSequence: () -> Void
+    @State private var rotation: CGFloat = 0
+    @GestureState private var rotationDelta: CGFloat = 0
     @State private var resize: GenBankSelectionResize?
     @Namespace private var mapSpace
 
@@ -25,36 +28,41 @@ struct GenBankCircularMap: View {
 
     var body: some View {
         GeometryReader { area in
-            let layout = CircularMapLayout(size: area.size, length: coordinates.length)
+            let layout = CircularMapLayout(size: area.size, length: coordinates.length,
+                                           zoom: zoom, rotation: rotation + rotationDelta)
             let tracks = featureTracks(layout)
             let cuts = restrictionMarks()
             let labels = labelEntries(tracks, cuts: cuts, layout: layout)
             ZStack(alignment: .topLeading) {
-                radiusGuide(layout)
-                ruler(layout)
-                if let region {
-                    ForEach(Array(coordinates.displaySpans(region).enumerated()), id: \.offset) { _, span in
-                        let shape = arc(span, radius: layout.radius, width: 8, direction: 0)
-                        shape.fill(Color.accentColor.opacity(0.8))
-                            .contentShape(shape)
-                            .gesture(SpatialTapGesture(coordinateSpace: .named(mapSpace)).onEnded {
-                                selectBase(layout.fraction(at: $0.location))
-                            })
-                            .contextMenu {
-                                if let sequence { GenBankCopySelection(sequence: .init(sequence), region: region) }
-                            }
+                ZStack(alignment: .topLeading) {
+                    Color.clear.contentShape(Rectangle())
+                    radiusGuide(layout)
+                    ruler(layout)
+                    if let region {
+                        ForEach(Array(coordinates.displaySpans(region).enumerated()), id: \.offset) { _, span in
+                            let shape = arc(span, radius: layout.radius, width: 8, direction: 0, layout: layout)
+                            shape.fill(Color.accentColor.opacity(0.8))
+                                .contentShape(shape)
+                                .gesture(SpatialTapGesture(coordinateSpace: .named(mapSpace)).onEnded {
+                                    selectBase(layout.fraction(at: $0.location))
+                                })
+                                .contextMenu {
+                                    if let sequence { GenBankCopySelection(sequence: .init(sequence), region: region) }
+                                }
+                        }
                     }
+                    ForEach(tracks) { track in
+                        featureButton(track, layout: layout)
+                    }
+                    ForEach(cuts) { cut in
+                        cutButton(cut, layout: layout)
+                    }
+                    ForEach(layout.placeLabels(labels)) { label in
+                        callout(label, layout: layout)
+                    }
+                    titleBlock(layout)
                 }
-                ForEach(tracks) { track in
-                    featureButton(track, layout: layout)
-                }
-                ForEach(cuts) { cut in
-                    cutButton(cut, layout: layout)
-                }
-                ForEach(layout.placeLabels(labels)) { label in
-                    callout(label, layout: layout)
-                }
-                titleBlock(layout)
+                .simultaneousGesture(rotationGesture(layout))
                 if let region {
                     ForEach(GenBankSelectionEdge.allCases, id: \.self) { edge in
                         selectionHandle(edge, region: region, layout: layout)
@@ -65,6 +73,18 @@ struct GenBankCircularMap: View {
             .coordinateSpace(name: mapSpace)
         }
         .background(paper)
+        .clipped()
+    }
+
+    private func rotationGesture(_ layout: CircularMapLayout) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named(mapSpace))
+            .updating($rotationDelta) { event, delta, _ in
+                delta = layout.rotationDelta(from: event.startLocation, to: event.location)
+            }
+            .onEnded { event in
+                rotation = (rotation + layout.rotationDelta(from: event.startLocation, to: event.location))
+                    .truncatingRemainder(dividingBy: 2 * .pi)
+            }
     }
 
     private func selectionHandle(_ edge: GenBankSelectionEdge, region: GenBankRegion, layout: CircularMapLayout) -> some View {
@@ -116,7 +136,9 @@ struct GenBankCircularMap: View {
                     tickPath.move(to: layout.point(angle: angle, radius: layout.radius))
                     tickPath.addLine(to: layout.point(angle: angle, radius: layout.radius - (tick.major ? 6 : 3)))
                     context.stroke(tickPath, with: .color(ink.opacity(tick.major ? 0.75 : 0.32)), lineWidth: 1)
-                    if tick.major && layout.radius >= 46 {
+                    let nearTopLabel = abs(layout.point(angle: angle, radius: layout.radius).x - layout.top.x) < 38
+                        && cos(angle) > 0.9
+                    if tick.major && layout.radius >= 46 && !nearTopLabel {
                         let label = Text((tick.position + 1).formatted())
                             .font(.system(size: 9, weight: .medium, design: .monospaced))
                             .foregroundStyle(ink.opacity(0.85))
@@ -124,8 +146,15 @@ struct GenBankCircularMap: View {
                     }
                 }
             }.allowsHitTesting(false).accessibilityHidden(true)
+            if coordinates.length > 0 {
+                let base = coordinates.wrap(Int(layout.fraction(at: layout.top) * CGFloat(coordinates.length))) + 1
+                Text("Top base \(base.formatted())")
+                    .font(.caption.monospacedDigit()).foregroundStyle(ink)
+                    .position(x: layout.top.x, y: max(9, layout.top.y - 15))
+                    .allowsHitTesting(false)
+            }
         }
-        .help("Click the coordinate ring to select a base")
+        .help("Click the coordinate ring to select a base. Drag the map to rotate it.")
         .accessibilityLabel("Base pair ruler")
     }
 
@@ -177,7 +206,7 @@ struct GenBankCircularMap: View {
             return sourceSpans.enumerated().map { index, item in
                 let (span, strand, arrow) = item
                 let track = feature.isPrimer && strand < 0 ? category + 1 : category
-                let radius = layout.radius * (0.80 - CGFloat(track) * 0.106) - (overlaps ? width * 0.37 : 0)
+                let radius = layout.radius - layout.fitRadius * (0.20 + CGFloat(track) * 0.106) - (overlaps ? width * 0.37 : 0)
                 let arcLength = CGFloat(span.count) / CGFloat(max(1, coordinates.length)) * 2 * .pi * radius
                 let inline = !feature.isPrimer && width >= 12
                     && arcLength > CGFloat(feature.label.count) * 6.1 + 17
@@ -198,7 +227,7 @@ struct GenBankCircularMap: View {
     }
 
     private func featureButton(_ track: FeatureTrack, layout: CircularMapLayout) -> some View {
-        let shape = arc(track.span, radius: track.radius, width: track.width, direction: track.arrow)
+        let shape = arc(track.span, radius: track.radius, width: track.width, direction: track.arrow, layout: layout)
         let feature = track.feature
         let selected = feature.id == selection
         let tint = mapColor(feature, strand: track.strand)
@@ -223,7 +252,7 @@ struct GenBankCircularMap: View {
 
     private func inlineLabel(_ name: String, track: FeatureTrack, layout: CircularMapLayout) -> some View {
         let angle = layout.angle(track.midpoint)
-        let reversed = angle > .pi / 2 && angle < 3 * .pi / 2
+        let reversed = cos(angle) < 0
         return Text(name).font(.system(size: 10, weight: .semibold))
             .foregroundStyle(.black).lineLimit(1).fixedSize()
             .padding(.horizontal, 2).background(paper.opacity(0.79), in: .rect(cornerRadius: 2))
@@ -362,10 +391,10 @@ struct GenBankCircularMap: View {
         return feature.label
     }
 
-    private func arc(_ span: Range<Int>, radius: CGFloat, width: CGFloat, direction: Int) -> CircularFeatureArc {
-        CircularFeatureArc(start: CGFloat(span.lowerBound) / CGFloat(max(1, coordinates.length)),
-                           end: CGFloat(span.upperBound) / CGFloat(max(1, coordinates.length)),
-                           radius: radius, width: width, direction: direction)
+    private func arc(_ span: Range<Int>, radius: CGFloat, width: CGFloat, direction: Int,
+                     layout: CircularMapLayout) -> CircularFeatureArc {
+        CircularFeatureArc(start: layout.angle(span.lowerBound), end: layout.angle(span.upperBound),
+                           center: layout.center, radius: radius, width: width, direction: direction)
     }
 }
 
@@ -391,15 +420,19 @@ struct CircularMapLayout {
 
     let size: CGSize
     let length: Int
+    let zoom: CGFloat
+    let rotation: CGFloat
 
-    var center: CGPoint { .init(x: size.width / 2, y: size.height / 2) }
-    var radius: CGFloat { max(10, min(size.height * 0.385, size.width * 0.29)) }
-    var labelInset: CGFloat { radius + 26 }
+    var fitRadius: CGFloat { max(10, min(size.height * 0.385, size.width * 0.29)) }
+    var radius: CGFloat { fitRadius * zoom }
+    var top: CGPoint { .init(x: size.width / 2, y: size.height / 2 - fitRadius) }
+    var center: CGPoint { .init(x: top.x, y: top.y + radius) }
+    var labelInset: CGFloat { zoom == 1 ? radius + 26 : min(radius + 26, size.width * 0.35) }
 
     func angle(_ position: Int) -> CGFloat { angle(CGFloat(position)) }
 
     func angle(_ position: CGFloat) -> CGFloat {
-        position / CGFloat(max(1, length)) * (2 * .pi)
+        position / CGFloat(max(1, length)) * (2 * .pi) + rotation
     }
 
     func point(angle: CGFloat, radius: CGFloat) -> CGPoint {
@@ -407,13 +440,24 @@ struct CircularMapLayout {
     }
 
     func fraction(at point: CGPoint) -> CGFloat {
-        let radians = atan2(point.x - center.x, center.y - point.y)
-        return (radians >= 0 ? radians : radians + 2 * .pi) / (2 * .pi)
+        let turn = ((bearing(at: point) - rotation) / (2 * .pi)).truncatingRemainder(dividingBy: 1)
+        return turn < 0 ? turn + 1 : turn
+    }
+
+    func rotationDelta(from start: CGPoint, to end: CGPoint) -> CGFloat {
+        if hypot(start.x - center.x, start.y - center.y) < 20 {
+            return (end.x - start.x) / radius
+        }
+        return bearing(at: end) - bearing(at: start)
+    }
+
+    private func bearing(at point: CGPoint) -> CGFloat {
+        atan2(point.x - center.x, center.y - point.y)
     }
 
     var ticks: [Tick] {
         guard length > 0 else { return [] }
-        let target = max(4, min(18, Int(2 * .pi * radius / 42)))
+        let target = max(4, min(Int(18 * zoom), Int(2 * .pi * radius / 42)))
         let raw = max(1, Double(length) / Double(target))
         let magnitude = pow(10.0, floor(log10(raw)))
         let multiplier = [1.0, 2.0, 2.5, 5.0, 10.0].first { $0 * magnitude >= raw } ?? 10
@@ -431,7 +475,11 @@ struct CircularMapLayout {
         let maxY = max(minY, min(size.height - 10, center.y + radius + 28))
         let capacity = size.width < 165 ? 0 : Int((maxY - minY) / spacing) + 1
         return [false, true].flatMap { right in
-            let entries = entries.filter { (sin($0.angle) >= 0) == right }
+            let entries = entries.filter {
+                guard (sin($0.angle) >= 0) == right else { return false }
+                let edge = point(angle: $0.angle, radius: radius)
+                return zoom == 1 || CGRect(origin: .zero, size: size).insetBy(dx: -15, dy: -15).contains(edge)
+            }
                 .sorted { ($0.priority, $0.angle, $0.id) < ($1.priority, $1.angle, $1.id) }.prefix(capacity)
             let ordered = entries.sorted { cos($0.angle) > cos($1.angle) }
             var previous = minY - spacing
@@ -449,13 +497,14 @@ struct CircularMapLayout {
 private struct CircularFeatureArc: Shape {
     let start: CGFloat
     let end: CGFloat
+    let center: CGPoint
     let radius: CGFloat
     let width: CGFloat
     let direction: Int
 
     func path(in rect: CGRect) -> Path {
-        let first = start * 2 * .pi - .pi / 2
-        let span = max((end - start) * 2 * .pi, 0.027)
+        let first = start - .pi / 2
+        let span = max(end - start, 3 / max(radius, 1))
         let last = first + span
         let tip = min(span * 0.62, width / max(radius, 1))
         let bodyStart = direction < 0 ? first + tip : first
@@ -464,7 +513,7 @@ private struct CircularFeatureArc: Shape {
         let inner = max(1, radius - width / 2)
         let steps = max(2, Int(ceil(span * 28)))
         func point(_ angle: CGFloat, _ radius: CGFloat) -> CGPoint {
-            .init(x: rect.midX + radius * cos(angle), y: rect.midY + radius * sin(angle))
+            .init(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
         }
         return Path { path in
             path.move(to: point(bodyStart, outer))

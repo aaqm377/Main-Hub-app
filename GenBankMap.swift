@@ -40,6 +40,7 @@ struct GenBankMap: View {
                     Label("Zoom in", systemImage: "plus.magnifyingglass").labelStyle(.iconOnly)
                 }
                 .disabled(zoom == 4)
+                .help(record.circular ? "Zoom in around the top base" : "Zoom in")
                 Button("Fit") { zoom = 1 }.disabled(zoom == 1)
                 if record.circular {
                     Toggle("Primer labels", isOn: $labelPrimers).toggleStyle(.checkbox)
@@ -62,25 +63,24 @@ struct GenBankMap: View {
                 let width = max(40, area.size.width - (side > 0 ? side + 8 : 0))
                 let height = max(40, area.size.height)
                 HStack(spacing: 8) {
-                    ScrollView([.horizontal, .vertical]) {
-                        Group {
-                            if record.circular {
-                                GenBankCircularMap(title: title, coordinates: coordinates,
-                                                   features: visibleFeatures,
-                                                   enzymes: restrictionEnzymes, selection: selection,
-                                                   region: region, sequence: record.sequence, labelPrimers: labelPrimers,
-                                                   featureCoordinates: { record.coordinates(for: $0, origin: origin) },
-                                                   selectFeature: select, selectBase: selectBase,
-                                                   selectCut: selectDisplayedBase,
-                                                   resizeRegion: { region = $0; selection = nil },
-                                                   showSequence: showSequence)
-                            } else {
-                                linearMap
-                            }
+                    if record.circular {
+                        GenBankCircularMap(title: title, coordinates: coordinates,
+                                           features: visibleFeatures,
+                                           enzymes: restrictionEnzymes, selection: selection,
+                                           region: region, sequence: record.sequence, labelPrimers: labelPrimers,
+                                           zoom: zoom,
+                                           featureCoordinates: { record.coordinates(for: $0, origin: origin) },
+                                           selectFeature: select, selectBase: selectBase,
+                                           selectCut: selectDisplayedBase,
+                                           resizeRegion: { region = $0; selection = nil },
+                                           showSequence: showSequence)
+                            .frame(width: width, height: height)
+                    } else {
+                        ScrollView([.horizontal, .vertical]) {
+                            linearMap.frame(width: width * zoom, height: height)
                         }
-                        .frame(width: width * zoom, height: height * (record.circular ? zoom : 1))
+                        .defaultScrollAnchor(.topLeading)
                     }
-                    .defaultScrollAnchor(record.circular ? .top : .topLeading)
                     if side > 0 { featureList.frame(width: side) }
                 }
             }
