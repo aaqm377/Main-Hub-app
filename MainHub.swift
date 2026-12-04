@@ -887,32 +887,42 @@ private struct PlotWindow: View {
             .padding(.vertical, 13)
             .background(.bar)
             Divider()
-            if editor.svg.isEmpty {
-                ContentUnavailableView(
-                    "Select a plot",
-                    systemImage: "chart.xyaxis.line",
-                    description: Text("Choose an experiment above, then select a plot under Plot settings.")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                SVGPreview(svg: editor.svg)
-                    .accessibilityLabel("Plot preview")
-                    .clipShape(.rect(cornerRadius: 10))
-                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary) }
-                    .padding(18)
-            }
-            if !editor.status.isEmpty {
-                Divider()
-                Text(editor.status)
-                    .font(.callout)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
+            VSplitView {
+                plotPreview
+                    .frame(minHeight: 140, maxHeight: .infinity)
+                if !editor.status.isEmpty {
+                    ScrollView {
+                        Text(editor.status)
+                            .font(.callout)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                    }
+                    .accessibilityLabel("Plot messages")
+                    .frame(minHeight: 36, idealHeight: 110)
                     .background(.bar)
+                }
             }
         }
         .background(Color(nsColor: .underPageBackgroundColor))
+    }
+
+    @ViewBuilder private var plotPreview: some View {
+        if editor.svg.isEmpty {
+            ContentUnavailableView(
+                "Select a plot",
+                systemImage: "chart.xyaxis.line",
+                description: Text("Choose an experiment above, then select a plot under Plot settings.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            SVGPreview(svg: editor.svg)
+                .accessibilityLabel("Plot preview")
+                .clipShape(.rect(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary) }
+                .padding(18)
+        }
     }
 
     private var inspector: some View {
