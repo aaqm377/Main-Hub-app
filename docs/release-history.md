@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.25.4** | **37** | Signed bundle verified. Executable timestamp 2026-12-07 10:29:39 EST. |
-| Main Hub Check | **0.25.4** | **36** | Signed bundle verified. Executable timestamp 2026-12-07 10:29:18 EST. |
+| Main Hub | **0.26.0** | **39** | Signed bundle verified. Executable timestamp 2026-12-07 10:35:04 EST. |
+| Main Hub Check | **0.26.0** | **38** | Signed bundle verified. Executable timestamp 2026-12-07 10:34:41 EST. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 | **0.26.0** | Minor | Catalog search accepts semicolon-separated terms and requires every term to match somewhere in the row. | Signed builds and 46 automated tests passed. The native matcher verified same-column, separate-column, and partial-match cases. |
 | 2026-12-07 | **0.25.4** | Patch | Library search covers every column in all seven catalogs, including custom columns and values calculated for the table. | Signed builds and 46 automated tests passed. The app's search matcher found every populated cell in 489 catalog rows. |
 | 2026-12-07 | **0.25.3** | Patch | Strain Catalog search includes the Plasmid(s) column in List and Table views. | Signed builds and 45 automated tests passed. The native search matcher found all 52 matching records for `(pAQM` in the local catalog. |
 | 2026-12-04 | **0.25.2** | Patch | The Plot Editor has a draggable divider above its scrollable message pane. | Signed builds and 44 automated tests passed. The native UI test connection failed to start. |

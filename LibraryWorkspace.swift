@@ -62,7 +62,8 @@ struct LibraryItem: Decodable, Identifiable {
 
     func matches(_ query: String) -> Bool {
         let haystack = [code, title, search].joined(separator: " ")
-        return query.split(whereSeparator: \.isWhitespace).allSatisfy { haystack.localizedCaseInsensitiveContains($0) }
+        return query.split { $0 == ";" || $0.isWhitespace }
+            .allSatisfy { haystack.localizedCaseInsensitiveContains($0) }
     }
 }
 
@@ -432,6 +433,7 @@ struct LibraryWorkspace: View {
                 TextField("Search all columns", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 125, maxWidth: 310)
+                    .help("Separate terms with semicolons to find rows that contain every term.")
                 Toggle("Unresolved links only", isOn: $unresolvedOnly).toggleStyle(.checkbox)
                 Text("\(visibleItems.count) records").font(.caption).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
