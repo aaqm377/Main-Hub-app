@@ -55,6 +55,19 @@ def project(code, **fields):
 
 
 class SheetSyncTests(unittest.TestCase):
+
+    def test_unsaved_strain_stays_out_of_freezer_sheet(self):
+        snapshot = {"sheets": [tab("-80C Strain Catalog", ["Strain Code", "Host Strain"], sheet_id=3)]}
+        sheets, remote, _ = read_catalogs(snapshot)
+        stored = make_entity("strain", {"Strain Code": "sAQM001", "Host Strain": "MG1655"})
+        unsaved = make_entity("strain", {"Strain Code": "sAQM001U", "Host Strain": "MG1655"})
+        external = make_entity("plasmid", {"Plasmid Code": "pAQM001E", "Plasmid Name": "External"})
+        requests, pushed = outgoing(sheets, remote, {
+            record["id"].casefold(): record for record in (stored, unsaved, external)
+        }, snapshot)
+        self.assertEqual(pushed, {"saqm001", "paqm001e"})
+        self.assertTrue(any(request.get("addSheet", {}).get("properties", {}).get("title") == "Plasmids"
+                            for request in requests))
     def test_recovers_workbook_order_after_legacy_sync_and_keeps_it_on_later_syncs(self):
         with TemporaryDirectory() as folder:
             workspace = Path(folder) / "experiments"

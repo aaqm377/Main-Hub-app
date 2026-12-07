@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from library_catalog import (
     CATALOGS, LEGACY_OLIGO_BINDING, OLIGO_SEQUENCE, OLIGO_SEQUENCE_PARTS,
-    catalog_id, cell_text, make_entity, oligo_sequence,
+    catalog_id, cell_text, is_unsaved_strain, make_entity, oligo_sequence,
 )
 from library_field_types import FIELD_TYPES, HIGH_GC_BUFFER, INTEGER, NUMBER
 from library_google import GoogleSheets
@@ -288,7 +288,8 @@ def outgoing(sheets, remote, merged, snapshot):
     requests, pushed = [], set()
     used_ids = {tab["properties"]["sheetId"] for tab in snapshot.get("sheets", [])}
     for kind, title in SHEET_TITLES.items():
-        entries = {key: record for key, record in merged.items() if record["kind"] == kind}
+        entries = {key: record for key, record in merged.items()
+                   if record["kind"] == kind and not is_unsaved_strain(record["id"])}
         if not entries:
             continue
         sheet = sheets.get(kind)
@@ -459,7 +460,7 @@ class LibrarySync:
                                           row=record["row"], sheet=record["sheet"])
             pull = self.changed_locally(state, merged)
             state["imported"].update(remote)
-            for key in state["local"].keys() & merged.keys():
+            for key in state["local"].keys() & remote.keys():
                 source = state["local"][key]
                 fresh = merged[key]
                 state["local"][key] = {**fresh, "origin": source["origin"], "sourceOrigin": SOURCE}
@@ -469,7 +470,8 @@ class LibrarySync:
             for kind, sheet in sheets.items():
                 order[kind] = list(dict.fromkeys((*order[kind], *sheet.columns)))
             state["columnOrder"] = order
-            state["sheetsSyncBaseline"] = {key: record["fields"] for key, record in merged.items()}
+            state["sheetsSyncBaseline"] = {key: record["fields"] for key, record in merged.items()
+                                          if key in remote}
             self.library.save(database, revision, state)
         self.pending = None
         return f"Synced {len(pull)} records to Main Hub and {len(pushed)} to Google Sheets."

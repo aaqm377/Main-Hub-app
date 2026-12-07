@@ -448,6 +448,32 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("Fragment Code", pcr["newRecordColumns"])
         self.assertNotIn("Primers (F, R)", pcr["newRecordColumns"])
 
+    def test_external_plasmid_and_unsaved_strain_form_typed_links(self):
+        self.import_rows()
+        revision = self.call("catalog")["revision"]
+        plasmid = self.call("create_table", kind="plasmid", revision=revision,
+                            fields={"Plasmid Code": "pAQM013e", "Plasmid Name": "External construct"})
+        self.assertEqual(plasmid["selectedID"], "paqm013e")
+        revision = self.call("catalog")["revision"]
+        strain_fields = {"Strain Code": "sAQM001u", "Host Strain": "MG1655",
+                         "Plasmid(s)": "(pAQM013) Fixture product, (pAQM013E) External construct"}
+        with self.assertRaisesRegex(ValueError, "^Leave Box and Position"):
+            self.call("create_table", kind="strain", revision=revision,
+                      fields={**strain_fields, "Position": "7"})
+        with self.assertRaisesRegex(ValueError, "valid Strain Code"):
+            self.call("create_table", kind="strain", revision=revision,
+                      fields={**strain_fields, "Strain Code": "sAQM001E"})
+        strain = self.call("create_table", kind="strain", revision=revision, fields=strain_fields)
+        self.assertEqual(strain["selectedID"], "saqm001u")
+        with self.session.storage() as (_, _, state):
+            records, links, issues, *_ = self.session.graph(state)
+        self.assertEqual(records["saqm001u"]["id"], "sAQM001U")
+        self.assertEqual(records["paqm013e"]["id"], "pAQM013E")
+        self.assertEqual({link["source"] for link in links
+                          if link["target"] == "saqm001u" and link["label"] == "Plasmid in strain"},
+                         {"paqm013", "paqm013e"})
+        self.assertFalse(issues["saqm001u"])
+
     def test_tm_fragment_reads_only_linked_annealing_sequences_and_recorded_polymerase(self):
         self.import_rows()
         overhang, annealing = OLIGO_SEQUENCE_PARTS

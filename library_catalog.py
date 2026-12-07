@@ -81,8 +81,12 @@ CATALOGS = {
                        ("Project Code", "Project Name", "Notes"), "Project Name"),
 }
 
-CODE = re.compile(r"\b(?P<prefix>proj|[ofapsc])AQM\s*(?P<number>\d+(?:\.\d+)?|00[A-Z])\b", re.I)
+CODE = re.compile(
+    r"\b(?P<prefix>proj|[ofapsc])AQM\s*(?P<number>\d{3}(?P<status>[EU])|\d+(?:\.\d+)?|00[A-Z])\b",
+    re.I,
+)
 EXPECTED_PREFIX = dict(oligo="o", pcr="f", assembly="a", plasmid="p", strain="s", colony="c", project="proj")
+STATUS_PREFIX = {"E": "p", "U": "s"}
 
 
 def cell_text(value):
@@ -108,6 +112,11 @@ def catalog_id(value):
     return f"{prefix}AQM{number}{dot}{revision}"
 
 
+def is_unsaved_strain(identifier):
+    match = CODE.fullmatch(identifier)
+    return bool(match and match["prefix"].lower() == "s" and (match["status"] or "").upper() == "U")
+
+
 def make_entity(kind, fields, *, origin="Library Hub", row=None, sheet=None):
     catalog = CATALOGS.get(kind)
     if catalog is None:
@@ -117,9 +126,13 @@ def make_entity(kind, fields, *, origin="Library Hub", row=None, sheet=None):
         fields = normalize_oligo_parts(fields)
     identifier = catalog_id(fields.get(catalog.id_field))
     match = CODE.fullmatch(identifier)
+    status = (match["status"] or "").upper() if match else ""
     if not identifier or ((kind != "oligo" or match) and
-                          (match is None or match["prefix"].lower() != EXPECTED_PREFIX[kind])):
+                          (match is None or match["prefix"].lower() != EXPECTED_PREFIX[kind]
+                           or (status and STATUS_PREFIX[status] != EXPECTED_PREFIX[kind]))):
         raise ValueError(f"Enter a valid {catalog.id_field} for {catalog.title}.")
+    if is_unsaved_strain(identifier) and (fields.get("Box") or fields.get("Position")):
+        raise ValueError("Leave Box and Position blank for an unsaved strain.")
     fields[catalog.id_field] = identifier
     return {"id": identifier, "kind": kind, "title": fields.get(catalog.title_field) or identifier,
             "fields": fields, "origin": origin, "row": row, "sheet": sheet}
