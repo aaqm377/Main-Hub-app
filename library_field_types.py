@@ -84,7 +84,7 @@ def validate_table_value(editor, value):
         try:
             return date.fromisoformat(value).isoformat()
         except ValueError:
-            raise ValueError("Choose a calendar date.") from None
+            raise ValueError("Enter a valid calendar date as YYYY-MM-DD or use the calendar.") from None
     if kind == "integer" and not INTEGER.fullmatch(value):
         raise ValueError("Enter a whole number.")
     if kind == "number" and not NUMBER.fullmatch(value):

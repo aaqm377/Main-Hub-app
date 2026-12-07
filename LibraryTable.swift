@@ -180,6 +180,7 @@ struct LibraryTable: NSViewRepresentable {
         private func initialWidth(for name: String) -> CGFloat {
             switch name {
             case "Box", "Position", "Tm": return 65
+            case "Date", "Date Ordered": return 140
             case "Notes", "Description", Self.fullSequenceColumn, "Benchling Name": return 260
             case "Overhang Sequence", Self.annealingColumn: return 165
             case "Name", "Plasmid Name", "Project Name": return 245
@@ -233,6 +234,7 @@ struct LibraryTable: NSViewRepresentable {
                 && (content.newRow == nil || isNew)
             let editor = content.editors[name]
             let showPicker = editable && editor?.hasPicker == true
+            let allowsText = editable && (!showPicker || (isNew && editor?.kind == .date))
             label.recordID = record.id
             label.column = name
             label.original = original
@@ -241,9 +243,13 @@ struct LibraryTable: NSViewRepresentable {
             } else {
                 label.stringValue = value
             }
-            label.placeholderString = isNew && name == content.newRow?.idField ? "Required" : nil
-            label.isEditable = editable && !showPicker
-            label.isSelectable = editable && !showPicker
+            if isNew && name == content.newRow?.idField {
+                label.placeholderString = "Required"
+            } else {
+                label.placeholderString = isNew && editor?.kind == .date ? "YYYY-MM-DD" : nil
+            }
+            label.isEditable = allowsText
+            label.isSelectable = allowsText
             label.alignment = editor?.kind == .integer || editor?.kind == .number ? .right : .left
             label.drawsBackground = editable
             label.backgroundColor = .controlAccentColor.withAlphaComponent(0.07)
@@ -297,10 +303,10 @@ struct LibraryTable: NSViewRepresentable {
             guard content?.editing == true, rows.indices.contains(row), columns.indices.contains(column),
                   let cell = table.view(atColumn: column, row: row, makeIfNecessary: false) as? CellView,
                   let field = cell.textField, field.currentEditor() == nil else { return }
-            if !cell.picker.isHidden {
-                openPicker(cell.picker)
-            } else if field.isEditable {
+            if field.isEditable {
                 field.selectText(nil)
+            } else if !cell.picker.isHidden {
+                openPicker(cell.picker)
             }
         }
 
@@ -310,11 +316,12 @@ struct LibraryTable: NSViewRepresentable {
             let rowID = field.recordID
             let column = field.column
             let original = field.original
-            let current = content.changes[rowID]?[column] ?? original
+            let current = field.currentEditor()?.string ?? content.changes[rowID]?[column] ?? original
             let apply: (String) -> Void = { [weak self] value in
                 self?.updatePickerValue(value, rowID: rowID, column: column, original: original)
             }
             if editor.kind == .date {
+                if field.currentEditor() != nil { field.window?.makeFirstResponder(nil) }
                 let popover = NSPopover()
                 popover.behavior = .transient
                 popover.contentViewController = NSHostingController(rootView:

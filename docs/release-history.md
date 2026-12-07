@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.27.0** | **41** | Signed bundle and packaged Library code verified. |
-| Main Hub Check | **0.27.0** | **40** | Signed bundle verified. Library tests passed using packaged code. |
+| Main Hub | **0.27.1** | **43** | Signed bundle and packaged date validation verified. |
+| Main Hub Check | **0.27.1** | **42** | Signed bundle and packaged date validation verified. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 | **0.27.1** | Patch | New Record date fields accept typed or pasted ISO dates and retain an optional calendar button. | Signed builds 42–43 and 48 automated tests passed. AppKit verified the editable field and calendar button. New Record saves valid and blank dates and rejects impossible dates. |
 | 2026-12-07 | **0.27.0** | Minor | Library Hub supports `pAQMXXXE` external plasmids and `sAQMXXXU` unsaved strains. Unsaved strains use blank freezer locations and stay outside freezer-sheet sync. | Signed builds 40–41 and 48 automated tests passed. The packaged Main Hub Check Library passed 25 tests. [Association workflow](https://github.com/aaqm377/experiments/commit/3c8e8fa) |
 | 2026-12-07 | **0.26.0** | Minor | Catalog search accepts semicolon-separated terms and requires every term to match somewhere in the row. | Signed builds and 46 automated tests passed. The native matcher verified same-column, separate-column, and partial-match cases. |
 | 2026-12-07 | **0.25.4** | Patch | Library search covers every column in all seven catalogs, including custom columns and values calculated for the table. | Signed builds and 46 automated tests passed. The app's search matcher found every populated cell in 489 catalog rows. |
