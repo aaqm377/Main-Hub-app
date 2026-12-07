@@ -33,6 +33,7 @@ from reaction_tools import pcr_metadata, reaction_catalog, reaction_table
 
 
 FRAGMENT_POLYMERASES = {"phusion": "Phusion or Phire", "superfi": "Platinum SuperFi", "taq": "DreamTaq"}
+CATALOG_SEARCH_FIELDS = ("Description", "Project Code", "Type", "Host Strain", "Plasmid(s)")
 
 
 def export_cells(fields, columns):
@@ -261,8 +262,7 @@ class LibrarySession:
                     fields = record["fields"]
                     items.append({
                         "id": key, "code": record["id"], "kind": record["kind"], "title": record["title"],
-                        "search": " ".join(filter(None, (fields.get("Description"), fields.get("Project Code"),
-                                                         fields.get("Type"), fields.get("Host Strain")))),
+                        "search": " ".join(fields[name] for name in CATALOG_SEARCH_FIELDS if fields.get(name)),
                         "issueCount": len(issues[key]), "hasDiagram": key in diagrams,
                     })
                 items.sort(key=lambda item: (list(CATALOGS).index(item["kind"]), item["id"]))

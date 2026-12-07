@@ -70,6 +70,17 @@ class LibraryTests(unittest.TestCase):
         review = self.call("review_import", path=str(self.workbook))["importReview"]
         return self.call("import", token=review["token"])
 
+    def test_strain_search_includes_plasmid_references_with_parentheses(self):
+        self.import_rows()
+        detail = self.call("detail", id="saqm001")["detail"]
+        self.call("save", id="saqm001", kind="strain", revision=detail["revision"],
+                  fields={"Strain Code": "sAQM001", "Host Strain": "Host",
+                          "Plasmid(s)": "Fixture product (pAQM013)\nFixture template (pAQM090)"})
+        strain, = [item for item in self.call("catalog")["items"] if item["kind"] == "strain"]
+        self.assertIn("Host", strain["search"])
+        self.assertIn("(pAQM013)", strain["search"])
+        self.assertIn("(pAQM090)", strain["search"])
+
     def test_preserves_revision_ids_and_typed_relationships(self):
         rows, notices = read_workbook(self.workbook)
         self.assertEqual(notices, [])

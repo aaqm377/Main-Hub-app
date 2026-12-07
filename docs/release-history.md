@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.25.2** | **33** | Signed bundle verified. Executable timestamp 2026-12-04 10:43:06 EST. |
-| Main Hub Check | **0.25.2** | **32** | Signed bundle verified. Executable timestamp 2026-12-04 10:43:00 EST. |
+| Main Hub | **0.25.3** | **35** | Signed bundle verified. Executable timestamp 2026-12-07 10:26:50 EST. |
+| Main Hub Check | **0.25.3** | **34** | Signed bundle verified. Executable timestamp 2026-12-07 10:26:28 EST. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 | **0.25.3** | Patch | Strain Catalog search includes the Plasmid(s) column in List and Table views. | Signed builds and 45 automated tests passed. The native search matcher found all 52 matching records for `(pAQM` in the local catalog. |
 | 2026-12-04 | **0.25.2** | Patch | The Plot Editor has a draggable divider above its scrollable message pane. | Signed builds and 44 automated tests passed. The native UI test connection failed to start. |
 | 2026-12-03 | **0.25.1** | Patch | Data import treats a single saved plate layout as the Readout even when it was labeled Exposure. | Import tests and an isolated full rerun passed. [Shared importer fix](https://github.com/aaqm377/experiments/commit/7d5792c) |
 | 2026-12-03 | **0.25.0** | Minor | The mouse wheel rotates the circular map. Holding ⌘ while scrolling zooms around the topmost base. | Verified rotation in Main Hub Check and modifier handling with AppKit wheel events. |
