@@ -33,7 +33,6 @@ from reaction_tools import pcr_metadata, reaction_catalog, reaction_table
 
 
 FRAGMENT_POLYMERASES = {"phusion": "Phusion or Phire", "superfi": "Platinum SuperFi", "taq": "DreamTaq"}
-CATALOG_SEARCH_FIELDS = ("Description", "Project Code", "Type", "Host Strain", "Plasmid(s)")
 
 
 def export_cells(fields, columns):
@@ -52,6 +51,22 @@ def source_columns(kind, imported):
 
 def visible_field(name, populated):
     return name in populated or not re.fullmatch(r"Column \d+", name, re.IGNORECASE)
+
+
+def plasmid_source_assemblies(records, links):
+    assemblies = {}
+    for link in links:
+        if link["label"] == "Registered plasmid":
+            assemblies.setdefault(link["target"], set()).add(records[link["source"]]["id"])
+    return {plasmid: ", ".join(sorted(parents)) for plasmid, parents in assemblies.items()}
+
+
+def record_table_fields(record, source_assembly=None):
+    values, suffix = display_fields(record)
+    fields = {**values, CATALOGS[record["kind"]].id_field: record["id"]}
+    if source_assembly and not fields.get("Source assembly"):
+        fields["Source assembly"] = source_assembly
+    return fields, suffix
 
 
 class LibrarySession:
@@ -257,12 +272,13 @@ class LibrarySession:
                     "bufferChoices": FIELD_TYPES["pcr"]["Buffer"]["choices"],
                 }}
             if action == "catalog":
+                assemblies = plasmid_source_assemblies(records, links)
                 items = []
                 for key, record in records.items():
-                    fields = record["fields"]
+                    fields, _ = record_table_fields(record, assemblies.get(key))
                     items.append({
                         "id": key, "code": record["id"], "kind": record["kind"], "title": record["title"],
-                        "search": " ".join(fields[name] for name in CATALOG_SEARCH_FIELDS if fields.get(name)),
+                        "search": " ".join(value for value in fields.values() if value),
                         "issueCount": len(issues[key]), "hasDiagram": key in diagrams,
                     })
                 items.sort(key=lambda item: (list(CATALOGS).index(item["kind"]), item["id"]))
@@ -576,20 +592,12 @@ class LibrarySession:
             raise ValueError("Choose a supported Library Hub category.")
         ordered = sorted(((key, record) for key, record in records.items() if record["kind"] == kind),
                          key=lambda item: (item[1]["row"] is None, item[1]["row"] or 0, item[0]))
+        assemblies = plasmid_source_assemblies(records, links) if kind == "plasmid" else {}
         fields, sequence_suffixes = {}, {}
         for key, record in ordered:
-            values, suffix = display_fields(record)
-            fields[key] = {**values, spec.id_field: record["id"]}
+            fields[key], suffix = record_table_fields(record, assemblies.get(key))
             if suffix is not None:
                 sequence_suffixes[key] = suffix
-        if kind == "plasmid":
-            assemblies = {}
-            for link in links:
-                if link["label"] == "Registered plasmid":
-                    assemblies.setdefault(link["target"], set()).add(records[link["source"]]["id"])
-            for key, parents in assemblies.items():
-                if key in fields and not fields[key].get("Source assembly"):
-                    fields[key]["Source assembly"] = ", ".join(sorted(parents))
         populated = {name for row in fields.values() for name, value in row.items() if value}
         names = dict.fromkeys(order.get(kind, ()))
         names.update(dict.fromkeys(spec.fields))

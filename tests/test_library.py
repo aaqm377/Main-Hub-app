@@ -81,6 +81,23 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("(pAQM013)", strain["search"])
         self.assertIn("(pAQM090)", strain["search"])
 
+    def test_catalog_search_includes_every_table_cell(self):
+        self.import_rows()
+        self.call("save", id="oaqm001", kind="oligo", revision=self.call("catalog")["revision"],
+                  fields={"Oligo Code": "oAQM001", "Overhang Sequence": "AG", "Annealing Sequence": "tc",
+                          "Tracking": "custom value", "Notes": "first line\nsecond line"})
+        items = {item["id"]: item for item in self.call("catalog")["items"]}
+        groups = self.call("table")["tables"]
+        self.assertEqual({group["id"] for group in groups}, set(CATALOGS))
+        for group in groups:
+            for row in group["table"]["rows"]:
+                with self.subTest(kind=group["id"], record=row["id"]):
+                    for value in filter(None, row["cells"]):
+                        self.assertIn(value, items[row["id"]]["search"])
+        self.assertIn("AGtc", items["oaqm001"]["search"])
+        self.assertIn("custom value", items["oaqm001"]["search"])
+        self.assertIn("aAQM013.1", items["paqm013"]["search"])
+
     def test_preserves_revision_ids_and_typed_relationships(self):
         rows, notices = read_workbook(self.workbook)
         self.assertEqual(notices, [])

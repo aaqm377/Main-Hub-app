@@ -429,8 +429,7 @@ struct LibraryWorkspace: View {
             }
             .disabled(tableDraft != nil)
             HStack(spacing: 12) {
-                TextField(category == "strain" ? "Search strains and plasmid IDs" : "Search IDs, names, and projects",
-                          text: $query)
+                TextField("Search all columns", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 125, maxWidth: 310)
                 Toggle("Unresolved links only", isOn: $unresolvedOnly).toggleStyle(.checkbox)
