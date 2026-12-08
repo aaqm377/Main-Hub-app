@@ -1,0 +1,340 @@
+import SwiftUI
+
+struct SetupStrainSelection: Codable, Equatable {
+    var host: String?
+    var conditionPlasmids: [String]?
+    var reporterPlasmids: [String]?
+    var conditionNone: Bool?
+    var reporterNone: Bool?
+    var strainID: String?
+    var noStrain: Bool?
+}
+
+struct SetupStrainGroup: Decodable, Identifiable {
+    struct Plate: Decodable {
+        let plate: Int
+        let wells: [String]
+    }
+
+    let id: String
+    let condition: String
+    let reporter: String
+    let wells: [Plate]
+
+    var wellLabel: String {
+        wells.map { "Plate \($0.plate) · " + $0.wells.joined(separator: ", ") }.joined(separator: "\n")
+    }
+
+    var isBlank: Bool { condition.lowercased() == "blank" && reporter.isEmpty }
+}
+
+struct SetupStrainPlasmid: Decodable, Identifiable {
+    let id: String
+    let name: String
+}
+
+struct SetupStrainMatch: Decodable, Identifiable {
+    let id: String
+    let location: String
+}
+
+struct SetupStrainTable: View {
+    private enum Role: String {
+        case condition, reporter
+
+        func label(in group: SetupStrainGroup) -> String { self == .condition ? group.condition : group.reporter }
+    }
+
+    private struct AddRequest: Identifiable {
+        let group: SetupStrainGroup
+        let role: Role
+        var id: String { group.id + role.rawValue }
+    }
+
+    let groups: [SetupStrainGroup]
+    @Binding var selections: [String: SetupStrainSelection]
+    let send: (SetupRequest) async throws -> SetupReply
+
+    @State private var plasmids: [SetupStrainPlasmid] = []
+    @State private var matches: [String: [SetupStrainMatch]] = [:]
+    @State private var notices: [String: String] = [:]
+    @State private var busy: String?
+    @State private var add: AddRequest?
+    @State private var create: SetupStrainGroup?
+    @State private var catalogError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Strain associations").font(.headline).accessibilityAddTraits(.isHeader)
+            if let catalogError {
+                Text(catalogError).foregroundStyle(.orange)
+            }
+            if groups.isEmpty {
+                Text("Assign a condition or reporter to a well to start.").foregroundStyle(.secondary)
+            } else {
+                Text("Verify uses the host and complete plasmid set. A confirmed strain applies to all wells in the row.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ScrollView(.horizontal) {
+                    Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
+                        GridRow {
+                            ForEach(["Condition / Reporter", "Wells", "Host", "Condition plasmids", "Reporter plasmids", "Strain"],
+                                    id: \.self) { Text($0).font(.caption.weight(.semibold)) }
+                        }
+                        Divider()
+                        ForEach(groups) { group in
+                            GridRow {
+                                VStack(alignment: .leading) {
+                                    Text(group.condition.isEmpty ? "—" : group.condition).fontWeight(.medium)
+                                    if !group.reporter.isEmpty { Text(group.reporter).foregroundStyle(.secondary) }
+                                }.frame(width: 150, alignment: .leading)
+                                Text(group.wellLabel).font(.caption).lineLimit(3).help(group.wellLabel)
+                                    .frame(width: 125, alignment: .leading)
+                                if group.isBlank {
+                                    Text("No strain").foregroundStyle(.secondary).gridCellColumns(4)
+                                } else {
+                                    TextField("Host", text: Binding(
+                                        get: { current(group).host ?? "" },
+                                        set: { value in edit(group) { $0.host = value } }))
+                                        .frame(width: 95)
+                                    plasmidControl(group, role: .condition)
+                                    plasmidControl(group, role: .reporter)
+                                    verifyControls(group).frame(width: 175, alignment: .leading)
+                                }
+                            }
+                            Divider()
+                        }
+                    }.padding(.vertical, 4)
+                }
+                .disabled(busy != nil)
+            }
+        }
+        .task {
+            do {
+                let result = try await send(SetupRequest(action: "strain_catalog"))
+                plasmids = result.strainPlasmids ?? []
+            } catch {
+                if !Task.isCancelled { catalogError = error.localizedDescription }
+            }
+        }
+        .sheet(item: $add) { request in
+            SetupExternalPlasmidSheet(name: request.role.label(in: request.group)) { values in
+                let reply = try await send(SetupRequest(action: "strain_add_plasmid", values: values,
+                                                        strainGroup: request.group.id))
+                plasmids = reply.strainPlasmids ?? plasmids
+                if let id = reply.createdLibraryID {
+                    var updated = Set(ids(request.group, request.role))
+                    updated.insert(id)
+                    setPlasmids(updated.sorted(), none: false, group: request.group, role: request.role)
+                }
+            }
+        }
+        .confirmationDialog("Create an unsaved Library strain?", isPresented: Binding(
+            get: { create != nil }, set: { if !$0 { create = nil } }), presenting: create) { group in
+                Button("Create Strain") {
+                    Task { await run(group, action: "strain_create") }
+                }
+        } message: { _ in
+            Text("Main Hub will register an sAQM ID ending in U for this host and plasmid set.")
+        }
+    }
+
+    private func current(_ group: SetupStrainGroup) -> SetupStrainSelection {
+        if let choice = selections[group.id] { return choice }
+        if group.condition == "MG1655 WT" {
+            return SetupStrainSelection(host: "MG1655", conditionNone: true)
+        }
+        return SetupStrainSelection()
+    }
+
+    private func edit(_ group: SetupStrainGroup, update: (inout SetupStrainSelection) -> Void) {
+        var choice = current(group)
+        update(&choice)
+        choice.strainID = nil
+        choice.noStrain = nil
+        selections[group.id] = choice
+        matches[group.id] = nil
+        notices[group.id] = nil
+    }
+
+    private func ids(_ group: SetupStrainGroup, _ role: Role) -> [String] {
+        let choice = current(group)
+        return (role == .condition ? choice.conditionPlasmids : choice.reporterPlasmids) ?? []
+    }
+
+    private func setPlasmids(_ ids: [String], none: Bool, group: SetupStrainGroup, role: Role) {
+        edit(group) { choice in
+            switch role {
+            case .condition: choice.conditionPlasmids = ids; choice.conditionNone = none
+            case .reporter: choice.reporterPlasmids = ids; choice.reporterNone = none
+            }
+        }
+    }
+
+    private func plasmidControl(_ group: SetupStrainGroup, role: Role) -> some View {
+        let choice = current(group)
+        let selected = ids(group, role)
+        let none = (role == .condition ? choice.conditionNone : choice.reporterNone) == true
+        return SetupPlasmidPicker(plasmids: plasmids, selected: selected, none: none,
+                                  missingLabel: role.label(in: group)) { ids, none in
+            setPlasmids(ids, none: none, group: group, role: role)
+        } add: {
+            add = AddRequest(group: group, role: role)
+        }
+        .frame(width: 130, alignment: .leading)
+    }
+
+    private func verifyControls(_ group: SetupStrainGroup) -> some View {
+        let saved = current(group)
+        return VStack(alignment: .leading, spacing: 5) {
+            if let strain = saved.strainID {
+                Label(strain, systemImage: "checkmark.circle").foregroundStyle(.green)
+            } else if saved.noStrain == true {
+                Text("No strain").foregroundStyle(.secondary)
+            } else if let options = matches[group.id] {
+                if options.isEmpty {
+                    Text("No matching strain").font(.caption).foregroundStyle(.secondary)
+                    Button("Create Strain…") { create = group }
+                } else {
+                    ForEach(options) { match in
+                        Button {
+                            var choice = current(group)
+                            choice.strainID = match.id
+                            choice.noStrain = nil
+                            selections[group.id] = choice
+                            matches[group.id] = nil
+                        } label: {
+                            Text(match.id + " · " + match.location).font(.caption)
+                        }
+                    }
+                }
+            }
+            HStack {
+                Button("Verify") { Task { await run(group, action: "strain_verify") } }
+                Button(saved.noStrain == true ? "Clear" : "No strain") {
+                    if saved.noStrain == true {
+                        edit(group) { _ in }
+                    } else {
+                        var choice = saved
+                        choice.strainID = nil
+                        choice.noStrain = true
+                        selections[group.id] = choice
+                        matches[group.id] = nil
+                        notices[group.id] = nil
+                    }
+                }
+            }
+            if let notice = notices[group.id] {
+                Text(notice).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @MainActor private func run(_ group: SetupStrainGroup, action: String) async {
+        guard busy == nil else { return }
+        busy = group.id
+        defer { busy = nil }
+        notices[group.id] = nil
+        matches[group.id] = nil
+        let selection = current(group)
+        do {
+            let result = try await send(SetupRequest(action: action, strainGroup: group.id, strainSelection: selection))
+            var updated = selection
+            updated.strainID = result.createdLibraryID
+            updated.noStrain = nil
+            selections[group.id] = updated
+            matches[group.id] = result.strainMatches
+        } catch {
+            notices[group.id] = error.localizedDescription
+        }
+    }
+}
+
+private struct SetupPlasmidPicker: View {
+    let plasmids: [SetupStrainPlasmid]
+    let selected: [String]
+    let none: Bool
+    let missingLabel: String
+    let change: ([String], Bool) -> Void
+    let add: () -> Void
+    @State private var showing = false
+    @State private var query = ""
+
+    var body: some View {
+        Button {
+            showing = true
+        } label: {
+            Text(none ? "No plasmid" : selected.isEmpty ? "Choose…" : selected.joined(separator: ", "))
+                .lineLimit(2)
+        }
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Find a plasmid by ID or name", text: $query).textFieldStyle(.roundedBorder)
+                Button("No plasmid") { change([], true); showing = false }
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        ForEach(plasmids.filter {
+                            query.isEmpty || ($0.id + " " + $0.name).localizedCaseInsensitiveContains(query)
+                        }) { item in
+                            Toggle(item.id + " · " + item.name, isOn: Binding(
+                                get: { selected.contains(item.id) },
+                                set: { enabled in
+                                    var values = Set(selected)
+                                    if enabled { values.insert(item.id) } else { values.remove(item.id) }
+                                    change(values.sorted(), false)
+                                }))
+                        }
+                    }
+                }.frame(height: 185)
+                HStack {
+                    if !missingLabel.isEmpty {
+                        Button("Add Plasmid…") { showing = false; add() }
+                    }
+                    Spacer()
+                    Button("Done") { showing = false }.keyboardShortcut(.defaultAction)
+                }
+            }.frame(width: 375).padding(12)
+        }
+    }
+}
+
+private struct SetupExternalPlasmidSheet: View {
+    let save: ([String: String]) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var code = ""
+    @State private var error: String?
+    @State private var busy = false
+
+    init(name: String, save: @escaping ([String: String]) async throws -> Void) {
+        _name = State(initialValue: name)
+        self.save = save
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Add External Plasmid").font(.headline)
+            TextField("Reviewed pAQM…E code", text: $code)
+            TextField("Plasmid name", text: $name)
+            if let error { Text(error).foregroundStyle(.orange) }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.disabled(busy)
+                Button("Add to Library") {
+                    Task {
+                        busy = true
+                        defer { busy = false }
+                        do {
+                            try await save(["Plasmid Code": code, "Plasmid Name": name])
+                            dismiss()
+                        } catch {
+                            self.error = error.localizedDescription
+                        }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                          || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+            }
+        }.textFieldStyle(.roundedBorder).frame(width: 390).padding(18)
+    }
+}

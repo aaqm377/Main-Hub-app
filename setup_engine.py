@@ -29,6 +29,15 @@ from functions.main_hub.setup_persistence import SETUP_FILES
 from functions.main_hub.setup_session import (
     add_setup_plate, initialize_setup, prepare_setup_save, remove_selected_setup_plate,
 )
+from setup_strains import ASSOCIATIONS_FILE, SetupStrains, groups_for, read_setup_assignments, write_associations
+
+
+MG1655_WT_PRESET = {
+    "condition": "MG1655 WT", "reporter": "", "selection": "none",
+    "parameter_1": "IPTG", "parameter_1_value": "0", "parameter_1_units": "µM",
+    "parameter_2": "660nm Light", "parameter_2_value": "0", "parameter_2_units": "%",
+    "control": "negative", "reference": "fold",
+}
 
 
 class SetupSession:
@@ -41,6 +50,8 @@ class SetupSession:
         self.rename_preview = None
         self.original = None
         self.standalone_config = None
+        self.strains = SetupStrains(workspace)
+        self.strain_enabled = True
 
     def handle(self, request):
         action = request["action"]
@@ -98,6 +109,8 @@ class SetupSession:
 
         if self.draft is None:
             raise ValueError("Create a setup draft first.")
+        if action.startswith("strain_"):
+            return self.strain_action(action, request)
         if action in {"select_wells", "edit_wells", "clear_wells", "plate_type", "copy", "paste",
                       "add_plate", "remove_plate"}:
             return self.update_layout(request)
@@ -116,8 +129,11 @@ class SetupSession:
                 raise ValueError("Review the proposed rename first.")
             _, plan = self.rename_preview
             self.rename_preview = None
+            assignments, current = read_setup_assignments(plan.source)
             renamed = rename_run(plan, confirmed_name=request.get("overwriteName", ""),
                                  confirmed=request.get("confirmed", False), project_root=self.workspace)
+            if current and (renamed.run_path / ASSOCIATIONS_FILE).is_file():
+                write_associations(renamed.run_path, assignments)
             return {**self.load_edit(renamed.run_path), "renamed": renamed.run_path.name,
                     "message": f"Renamed {renamed.previous_name}. Backup: {renamed.backup_path}"}
         if action == "build_yaml":
@@ -141,12 +157,13 @@ class SetupSession:
                     for row in sheet.rows], "fills": [list(row.values()) for row in sheet.fills]}
                     for sheet in preview.sheets]
             token = uuid4().hex
-            self.review = (token, preview, config, yaml_text, request.get("conditionRows", []))
+            choices = self.strains.choices(groups_for(self.draft), request.get("strainSelections") or {}) if self.strain_enabled else None
+            self.review = (token, preview, config, yaml_text, request.get("conditionRows", []), choices)
             return {"token": token, "sheets": sheets}
         if action == "save":
             if not self.review or request["token"] != self.review[0]:
                 raise ValueError("Review a current workbook preview before saving.")
-            _, preview, config, yaml_text, rows = self.review
+            _, preview, config, yaml_text, rows, choices = self.review
             is_edit = self.draft.mode == "edit"
             if is_edit:
                 self.check_edit_original()
@@ -155,9 +172,13 @@ class SetupSession:
                 overwrite_name=request.get("overwriteName", ""), edit_config_draft=config,
                 edit_config_text=yaml_text, new_config_draft=config, new_config_text=yaml_text,
             )
+            if choices:
+                self.strains.choices(groups_for(self.draft), choices)
             saved = save_integrated_setup(self.draft, experiment_root=self.root,
                                            master_config_text=spec.master_config_text or yaml_text,
                                            condition_plan_rows=rows, overwrite_existing=spec.overwrite_existing)
+            if choices is not None:
+                write_associations(saved.run_path, choices)
             self.review = None
             self.rename_preview = None
             if is_edit:
@@ -219,6 +240,26 @@ class SetupSession:
         self.draft = draft
         self.review = self.clipboard = self.rename_preview = None
         self.original = original
+        self.strain_enabled = True
+
+    def strain_action(self, action, request):
+        if not self.strain_enabled:
+            raise ValueError("This run has historical strain associations in Record Completion.")
+        if action == "strain_catalog":
+            return {"strainPlasmids": self.strains.catalog()}
+        group = groups_for(self.draft).get(request.get("strainGroup"))
+        if group is None:
+            raise ValueError("This condition is no longer in the plate layout.")
+        selection = request.get("strainSelection") or {}
+        if action == "strain_verify":
+            return {"strainMatches": self.strains.verify(group, selection)}
+        if action == "strain_create":
+            code = self.strains.create_strain(group, selection, self.draft.experiment_name)
+            return {"createdLibraryID": code}
+        if action == "strain_add_plasmid":
+            code = self.strains.add_plasmid(request.get("values") or {})
+            return {"createdLibraryID": code, "strainPlasmids": self.strains.catalog()}
+        raise ValueError("Unknown strain association action.")
 
     def load_edit(self, path):
         original = self.saved_setup_signature(path)
@@ -228,12 +269,20 @@ class SetupSession:
         if original != self.saved_setup_signature(path):
             raise ValueError("The saved setup changed during loading. Load the run again.")
         self.begin_draft(result.draft, original)
-        return {**self.layout(), "conditionRows": result.condition_plan_rows, "yaml": result.config_text}
+        selections, current = read_setup_assignments(path)
+        self.strain_enabled = selections is not None
+        if self.strain_enabled:
+            groups = groups_for(self.draft)
+            selections = {group: choice if current else
+                          {k: v for k, v in choice.items() if k not in {"strainID", "noStrain"}}
+                          for group, choice in selections.items() if group in groups}
+        return {**self.layout(), "conditionRows": result.condition_plan_rows, "yaml": result.config_text,
+                "strainSelections": selections if self.strain_enabled else None}
 
     @staticmethod
     def saved_setup_signature(path):
         return tuple(sha256((path / name).read_bytes()).digest() if (path / name).is_file() else None
-                     for name in (*SETUP_FILES, f"{path.name}.md"))
+                     for name in (*SETUP_FILES, f"{path.name}.md", ASSOCIATIONS_FILE))
 
     def check_edit_original(self):
         if self.draft.mode != "edit":
@@ -271,8 +320,11 @@ class SetupSession:
                 change = ClearWellValuesAction(plate, selection.targets)
             else:
                 values = request.get("values", {})
-                change = ApplyWellValuesAction(plate, selection.targets, request.get("preset", "custom"),
-                                               tuple(values), values)
+                preset = request.get("preset", "custom")
+                if preset == "mg1655_wt":
+                    values = MG1655_WT_PRESET
+                    preset = "custom"
+                change = ApplyWellValuesAction(plate, selection.targets, preset, tuple(values), values)
             result = perform_layout_action(self.draft, change)
             updated, message = result.draft, result.message
         self.draft = updated
@@ -286,7 +338,8 @@ class SetupSession:
 
     def layout(self):
         draft = self.draft
-        return {"name": draft.experiment_name, "mode": draft.mode, "plates": [
+        return {"name": draft.experiment_name, "mode": draft.mode, "strainGroups": list(groups_for(draft).values())
+                if self.strain_enabled else None, "plates": [
             {"number": number, "kind": kind, "cells": plate_widget_cells(draft, number)}
             for number, kind in enumerate(draft.plate_types, 1)
         ]}

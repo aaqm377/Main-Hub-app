@@ -112,6 +112,19 @@ cell. Use the
 the table available for reference in **Plate layout**, where **Selection**,
 **Control**, and **Reference** use the original setup dropdown choices.
 
+Under **Plate layout → Well Values → Preset**, choose **MG1655 WT** and apply
+it to the selected wells. This fills the negative control and fold-reference
+settings with 0 µM IPTG and 0% 660nm Light, and keeps each well's replicate.
+
+In **Strain associations**, enter a host and choose the condition and reporter
+plasmids for each pair of well labels. **Verify** finds Library strains with
+that host and the complete set of selected plasmids. Select the correct strain
+by ID and freezer location. Use **Add Plasmid…** for a reviewed external
+plasmid or **Create Strain…** to register an unsaved strain when there is no
+match. Confirmed associations appear under **Run Hub → Record Completion**
+after saving the setup. Previously reviewed historical associations stay in
+Record Completion.
+
 ## Run Hub
 
 Open **Run Hub → Record Completion** to find gaps in canonical run Markdown.

@@ -23,6 +23,9 @@ struct SetupRequest: Encodable {
     var confirmed: Bool? = nil
     var overwriteName: String? = nil
     var preset: String? = nil
+    var strainGroup: String? = nil
+    var strainSelection: SetupStrainSelection? = nil
+    var strainSelections: [String: SetupStrainSelection]? = nil
 }
 
 struct SetupReply: Decodable {
@@ -79,6 +82,11 @@ struct SetupReply: Decodable {
     var sheets: [Sheet]?
     var token: String?
     var saved: String?
+    var strainGroups: [SetupStrainGroup]?
+    var strainSelections: [String: SetupStrainSelection]?
+    var strainPlasmids: [SetupStrainPlasmid]?
+    var strainMatches: [SetupStrainMatch]?
+    var createdLibraryID: String?
 }
 
 struct SetupWorkspace: View {
@@ -126,6 +134,8 @@ struct SetupWorkspace: View {
     @State private var preset = "custom"
     @State private var legacyName = ""
     @State private var legacyFormat = 96
+    @State private var strainSelections: [String: SetupStrainSelection] = [:]
+    @State private var originalStrainSelections: [String: SetupStrainSelection] = [:]
 
     private struct CatalogKey: Equatable {
         let workspace: URL?
@@ -133,7 +143,9 @@ struct SetupWorkspace: View {
     }
 
     private var editMode: Bool { draft.mode == "edit" }
-    private var editIsDirty: Bool { layoutModified || originalYAML != yaml || originalRows != rows }
+    private var editIsDirty: Bool {
+        layoutModified || originalYAML != yaml || originalRows != rows || originalStrainSelections != strainSelections
+    }
 
     private static func today() -> String {
         let formatter = DateFormatter()
@@ -217,6 +229,7 @@ struct SetupWorkspace: View {
         }
         .onChange(of: yaml) { _, _ in preview = SetupReply() }
         .onChange(of: rows) { _, _ in preview = SetupReply() }
+        .onChange(of: strainSelections) { _, _ in preview = SetupReply() }
         .confirmationDialog("Remove the selected plate?", isPresented: $removeConfirmation) {
             Button("Remove Plate", role: .destructive) { layoutAction("remove_plate") }
         }
@@ -308,6 +321,8 @@ struct SetupWorkspace: View {
 
     private func loadDraft(_ loaded: SetupReply) {
         draft = loaded
+        strainSelections = loaded.strainSelections ?? [:]
+        originalStrainSelections = strainSelections
         plate = 1
         selection = []
         fields = [:]
@@ -488,6 +503,10 @@ struct SetupWorkspace: View {
                     wellEditor.frame(width: 280, alignment: .leading)
                 }
             }
+            if let groups = draft.strainGroups {
+                SetupStrainTable(groups: groups, selections: $strainSelections, send: send)
+                    .id(draft.name)
+            }
         }
     }
 
@@ -501,6 +520,7 @@ struct SetupWorkspace: View {
             Picker("Preset", selection: $preset) {
                 Text("Custom").tag("custom")
                 Text("Standard blank").tag("blank")
+                Text("MG1655 WT").tag("mg1655_wt")
             }
             ForEach(catalog.layoutFields ?? [], id: \.self) { field in
                 let label = field.replacingOccurrences(of: "_", with: " ").capitalized
@@ -512,7 +532,7 @@ struct SetupWorkspace: View {
                     wellValue(field: field, label: label)
                         .disabled(!checked.contains(field))
                 }
-            }.disabled(preset == "blank")
+            }.disabled(preset != "custom")
             HStack {
                 Button("Apply to Wells") { layoutAction("edit_wells") }
                     .buttonStyle(.borderedProminent)
@@ -563,6 +583,9 @@ struct SetupWorkspace: View {
                     clipboardReady = true
                 } else {
                     draft.plates = result.plates
+                    draft.strainGroups = result.strainGroups
+                    let groupIDs = Set((result.strainGroups ?? []).map(\.id))
+                    strainSelections = strainSelections.filter { groupIDs.contains($0.key) }
                     if let next = result.selectedPlate { plate = next }
                     if action == "add_plate" || action == "remove_plate" { selection = [] }
                     fields = result.wellValues ?? [:]
@@ -616,7 +639,8 @@ struct SetupWorkspace: View {
                 Task {
                     await perform {
                         preview = SetupReply()
-                        preview = try await send(SetupRequest(action: "preview", yaml: yaml, conditionRows: rows))
+                        preview = try await send(SetupRequest(action: "preview", yaml: yaml, conditionRows: rows,
+                                                              strainSelections: strainSelections))
                     }
                 }
             }.disabled(yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from functions.main_hub.integrated_setup import CONTROL_OPTIONS, REFERENCE_OPTIONS, SELECTION_OPTIONS
 from processing_engine import ProcessingSession
+from record_engine import RecordSession
 from setup_engine import SetupSession
 
 
@@ -41,6 +42,73 @@ class DesktopExperimentSetupTests(unittest.TestCase):
         self.setup("edit_wells", wells=["A1", "A2"], values=choices)
         returned = self.setup("select_wells", wells=["A1", "A2"])["wellValues"]
         self.assertEqual({field: returned[field] for field in choices}, choices)
+
+    def test_mg1655_wt_preset_applies_negative_control_and_retains_replicates(self):
+        self.create_draft()
+        self.setup("edit_wells", wells=["A1"], values={"reporter": "Previous reporter", "replicate": "2"})
+        self.setup("edit_wells", wells=["A2"], values={"replicate": "3"})
+        self.setup("edit_wells", wells=["A1", "A2"], preset="mg1655_wt")
+        for well, replicate in (("A1", "2"), ("A2", "3")):
+            self.assertEqual(self.setup("select_wells", wells=[well])["wellValues"], {
+                "condition": "MG1655 WT", "reporter": "", "selection": "none",
+                "parameter_1": "IPTG", "parameter_1_value": "0", "parameter_1_units": "µM",
+                "parameter_2": "660nm Light", "parameter_2_value": "0", "parameter_2_units": "%",
+                "control": "negative", "reference": "fold", "replicate": replicate,
+            })
+
+    def test_verify_strains_and_open_saved_plate_associations(self):
+        name, yaml = self.create_draft()
+        self.setup("edit_wells", wells=["A1", "A2"], values={"condition": "Example", "reporter": "Reporter"})
+        self.setup("edit_wells", wells=["A2"], values={"parameter_1_value": "1"})
+        self.setup("edit_wells", wells=["A3"], preset="blank")
+        self.setup("edit_wells", wells=["B1"], values={"condition": "Unknown"})
+        result = self.setup("edit_wells", wells=["B2"], preset="mg1655_wt")
+        groups = {group["condition"]: group for group in result["strainGroups"]}
+        example = groups["Example"]["id"]
+        self.assertEqual(groups["Example"]["wells"], [{"plate": 1, "wells": ["A1", "A2"]}])
+        for code, label in (("pAQM001E", "Condition Fixture"), ("pAQM002E", "Reporter Fixture")):
+            added = self.setup("strain_add_plasmid", strainGroup=example, values={
+                "Plasmid Code": code, "Plasmid Name": label,
+            })
+            self.assertEqual(added["createdLibraryID"], code)
+        selection = {"host": " MG1655 ", "conditionPlasmids": ["pAQM001E"], "reporterPlasmids": ["pAQM002E"]}
+        self.assertEqual(self.setup("strain_verify", strainGroup=example, strainSelection=selection)["strainMatches"], [])
+        strain = self.setup("strain_create", strainGroup=example, strainSelection=selection)["createdLibraryID"]
+        self.assertEqual(strain, "sAQM001U")
+
+        library = self.session.strains.library
+        for code, plasmids in (("sAQM001", "pAQM002E, pAQM001E"), ("sAQM002", "none")):
+            with library.storage() as (_, revision, _):
+                pass
+            library.handle({"action": "create_table", "kind": "strain", "revision": revision, "fields": {
+                "Strain Code": code, "Host Strain": "MG1655", "Plasmid(s)": plasmids, "Box": "1", "Position": "1",
+            }})
+        matches = self.setup("strain_verify", strainGroup=example, strainSelection=selection)["strainMatches"]
+        self.assertEqual({match["id"]: match["location"] for match in matches},
+                         {"sAQM001": "Box 1 · Position 1", "sAQM001U": "Unsaved strain"})
+        wt = groups["MG1655 WT"]["id"]
+        wt_selection = {"host": "mg1655", "conditionNone": True}
+        self.assertEqual([match["id"] for match in self.setup("strain_verify", strainGroup=wt,
+                         strainSelection=wt_selection)["strainMatches"]], ["sAQM002"])
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            self.setup("preview", yaml=yaml, strainSelections={example: {**selection, "strainID": "sAQM002"}})
+
+        planned = {example: {**selection, "strainID": strain},
+                   wt: {**wt_selection, "strainID": "sAQM002"},
+                   groups["Unknown"]["id"]: {"host": "Pending host"}}
+        review = self.setup("preview", yaml=yaml, strainSelections=planned)
+        path = Path(self.setup("save", token=review["token"], confirmed=True)["saved"])
+        records = RecordSession(self.workspace)
+        links = records.strain_associations(path)["groups"]
+        self.assertEqual([link["status"] for link in links].count("noStrain"), 1)
+        self.assertEqual([link.get("strainID") for link in links].count(strain), 2)
+        self.assertTrue(any(link["status"] == "needsReview" for link in links))
+        edit = self.setup("start", mode="edit", source=name, plateCount=1)
+        self.assertEqual(edit["strainSelections"], planned)
+        rename = self.setup("rename_preview", name="261121_native_smoke_r1")
+        renamed = self.setup("rename", token=rename["token"], confirmed=True, overwriteName=name)
+        self.assertEqual(renamed["strainSelections"], planned)
+        self.assertEqual(records.strain_associations(self.root / renamed["name"])["groups"], links)
 
     def test_plate_clipboard_edit_and_rename_keep_canonical_run_data(self):
         name, yaml = self.create_draft()
