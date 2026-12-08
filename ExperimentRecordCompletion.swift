@@ -41,7 +41,7 @@ struct ExperimentRecordCompletion: Decodable, Identifiable {
     let figures: Int
     let gaps: [ExperimentRecordGap]
     let companions: [String]
-    let strainRuns: [String]
+    let pendingStrainRuns: [String]
     let history: [String]
     let error: String?
     var id: String { run }
@@ -57,7 +57,6 @@ struct ExperimentRecordCompletionWorkspace: View {
     let catalogRevision: Int
     let load: () async throws -> [ExperimentRecordCompletion]
     let send: (ExperimentRecordRequest) async throws -> ExperimentRecordReply
-    let openLibraryRecord: (String) -> Void
 
     @State private var rows: [ExperimentRecordCompletion] = []
     @State private var filter: Filter = .all
@@ -80,7 +79,7 @@ struct ExperimentRecordCompletionWorkspace: View {
         func includes(_ row: ExperimentRecordCompletion) -> Bool {
             switch self {
             case .all: true
-            case .associations: !row.strainRuns.isEmpty
+            case .associations: !row.pendingStrainRuns.isEmpty
             case .status(let status): row.status == status
             }
         }
@@ -108,6 +107,8 @@ struct ExperimentRecordCompletionWorkspace: View {
                 } else if !error.isEmpty {
                     ContentUnavailableView("Couldn’t check experiment records", systemImage: "exclamationmark.circle",
                                            description: Text(error))
+                } else if filter == .associations && !rows.contains(where: filter.includes) {
+                    ContentUnavailableView("No strain associations need review", systemImage: "checkmark.circle")
                 } else {
                     ContentUnavailableView("No experiments in this view", systemImage: "doc.text.magnifyingglass")
                 }
@@ -135,7 +136,8 @@ struct ExperimentRecordCompletionWorkspace: View {
                 }
                 Picker("Show", selection: $filter) {
                     Text("All records (\(rows.count))").tag(Filter.all)
-                    Text("With strain associations (\(rows.count { !$0.strainRuns.isEmpty }))").tag(Filter.associations)
+                    Text("Strain associations to review (\(rows.count(where: Filter.associations.includes)))")
+                        .tag(Filter.associations)
                     ForEach(ExperimentRecordCompletion.Status.allCases, id: \.self) { status in
                         Text("\(status.label) (\(rows.count { $0.status == status }))").tag(Filter.status(status))
                     }
@@ -184,10 +186,10 @@ struct ExperimentRecordCompletionWorkspace: View {
                 } else {
                     figureStatus(row)
                 }
-                if !row.strainRuns.isEmpty {
+                if !row.pendingStrainRuns.isEmpty {
                     Divider()
-                    RecordStrainAssociationSection(recordRun: row.run, runs: row.strainRuns, revision: revision, send: send,
-                                                   openLibraryRecord: openLibraryRecord)
+                    RecordStrainAssociationSection(recordRun: row.run, runs: row.pendingStrainRuns,
+                                                   revision: revision, send: send)
                 }
                 if row.error == nil {
                     Divider()
@@ -271,10 +273,6 @@ struct ExperimentRecordCompletionWorkspace: View {
 }
 
 struct RecordStrainAssociations: Decodable {
-    enum Status: String, Decodable {
-        case linked, needsReview, noStrain
-    }
-
     struct Plate: Decodable {
         let plate: Int
         let role: String
@@ -288,11 +286,9 @@ struct RecordStrainAssociations: Decodable {
 
     struct Group: Decodable, Identifiable {
         let id: String
-        let status: Status
         let condition: [String: String]
         let wells: [Plate]
         let evidence: String
-        let strainID: String?
         let candidateStrainID: String?
         let reason: String?
 
@@ -319,7 +315,6 @@ private struct RecordStrainAssociationSection: View {
     let runs: [String]
     let revision: RecordCompletionRefresh
     let send: (ExperimentRecordRequest) async throws -> ExperimentRecordReply
-    let openLibraryRecord: (String) -> Void
     @State private var selectedRun = ""
     @State private var expanded = true
     @State private var associations: RecordStrainAssociations?
@@ -346,12 +341,9 @@ private struct RecordStrainAssociationSection: View {
             }.padding(.top, 6)
         } label: {
             HStack {
-                Text("Strain associations").font(.headline).accessibilityAddTraits(.isHeader)
-                if let associations {
-                    let linked = associations.groups.filter { $0.status == .linked }.count
-                    let pending = associations.groups.filter { $0.status == .needsReview }.count
-                    let blanks = associations.groups.count - linked - pending
-                    Text("\(linked) linked · \(pending) need review · \(blanks) without strains")
+                Text("Strain associations to review").font(.headline).accessibilityAddTraits(.isHeader)
+                if let associations, !associations.groups.isEmpty {
+                    Text("\(associations.groups.count)")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -364,16 +356,14 @@ private struct RecordStrainAssociationSection: View {
             ProgressView().controlSize(.small)
         } else if let failed {
             Label(failed, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-        } else if let associations {
+        } else if let associations, !associations.groups.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(associations.groups) { group in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(group.name).fontWeight(.medium)
                             Spacer()
-                            if let strain = group.strainID {
-                                Button(strain) { openLibraryRecord(strain.lowercased()) }.buttonStyle(.link)
-                            } else if let candidate = group.candidateStrainID {
+                            if let candidate = group.candidateStrainID {
                                 Text("Suggested \(candidate)").foregroundStyle(.secondary)
                             }
                         }
@@ -389,7 +379,7 @@ private struct RecordStrainAssociationSection: View {
                 }
             }
         } else {
-            Text("No strain associations have been recorded for this run.")
+            Text("No strain associations need review for this plate layout.")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -400,7 +390,7 @@ private struct RecordStrainAssociationSection: View {
         associations = nil
         defer { if !Task.isCancelled { loading = false } }
         do {
-            let reply = try await send(ExperimentRecordRequest(action: "strain_associations", run: run))
+            let reply = try await send(ExperimentRecordRequest(action: "pending_strain_associations", run: run))
             guard !Task.isCancelled else { return }
             associations = reply.strainAssociations
         } catch {

@@ -100,13 +100,17 @@ class RecordSession:
             raise RecordEditError("Update this experiments workspace to use Record Completion.") from error
         historical = historical_completion_notes(self.workspace)
         rows = {}
-        strain_runs = set()
+        pending_strain_runs = set()
         for path in run_paths:
             run = path.name
             if not (RUN_ID.fullmatch(run) or (path / f"{run}.md").is_file()):
                 continue
-            if (path / ASSOCIATIONS_FILE).is_file():
-                strain_runs.add(run)
+            try:
+                associations = self._read_strain_associations(path)
+            except (OSError, ValueError):
+                associations = None
+            if self._pending_strain_groups(associations):
+                pending_strain_runs.add(run)
             try:
                 record, _ = self._load(path)
             except (OSError, ValueError, KeyError) as error:
@@ -127,7 +131,8 @@ class RecordSession:
             if record.is_mirror:
                 rows[canonical]["companions"].append(run)
         for row in rows.values():
-            row["strainRuns"] = [run for run in (row["run"], *sorted(row["companions"])) if run in strain_runs]
+            row["pendingStrainRuns"] = [run for run in (row["run"], *sorted(row["companions"]))
+                                        if run in pending_strain_runs]
         return sorted(rows.values(), key=lambda row: row["run"])
 
     def _load(self, run_path):
@@ -170,15 +175,38 @@ class RecordSession:
             "sources": sources, "sourceError": source_error,
         }
 
-    def strain_associations(self, run_path):
+    def _read_strain_associations(self, run_path):
         if run_path.resolve().parent != self.root:
             raise RecordEditError("Select a run from this workspace.")
         path = run_path / ASSOCIATIONS_FILE
         if not path.is_file():
             return None
         document = json.loads(path.read_text(encoding="utf-8"))
-        if document.get("schema") != 1 or document.get("run") != run_path.name:
+        if (not isinstance(document, dict) or document.get("schema") != 1 or document.get("run") != run_path.name
+                or not isinstance(document.get("groups"), list)
+                or any(not isinstance(group, dict) for group in document["groups"])):
             raise RecordEditError("The strain associations belong to a different run or format.")
+        return document
+
+    @staticmethod
+    def _pending_strain_groups(document):
+        groups = []
+        for group in (document or {}).get("groups", []):
+            if group.get("status") != "needsReview":
+                continue
+            fields = group.get("condition") or {}
+            if not isinstance(fields, dict):
+                continue
+            condition = str(fields.get("condition") or "").strip().casefold()
+            reporter = str(fields.get("reporter") or "").strip()
+            if reporter or (condition and condition != "blank"):
+                groups.append(group)
+        return groups
+
+    def strain_associations(self, run_path):
+        document = self._read_strain_associations(run_path)
+        if document is None:
+            return None
         for filename, digest_key in (("plate_layout.csv", "plateLayoutSHA256"),
                                      ("plate_setup.xlsx", "plateSetupSHA256")):
             source = run_path / filename
@@ -190,6 +218,9 @@ class RecordSession:
         action = request["action"]
         if action == "strain_associations":
             return {"strainAssociations": self.strain_associations(run_path)}
+        if action == "pending_strain_associations":
+            document = self.strain_associations(run_path)
+            return {"strainAssociations": {"groups": self._pending_strain_groups(document)}}
         if action == "load":
             return {"document": self._document(run_path)}
 

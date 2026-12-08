@@ -121,9 +121,7 @@ plasmids for each pair of well labels. **Verify** finds Library strains with
 that host and the complete set of selected plasmids. Select the correct strain
 by ID and freezer location. Use **Add Plasmid…** for a reviewed external
 plasmid or **Create Strain…** to register an unsaved strain when there is no
-match. Confirmed associations appear under **Run Hub → Record Completion**
-after saving the setup. Previously reviewed historical associations stay in
-Record Completion.
+match. Save the setup to record the strain links.
 
 ## Run Hub
 
@@ -134,10 +132,9 @@ section or entry, then review the Markdown diff before saving. **No figures
 yet** is a separate queue with a shortcut to the curated-evidence editor.
 Companion runs share one canonical record.
 
-Choose **With strain associations** in **Show** to find records with
-condition-to-strain links. The associations appear above missing information.
-Use **Plate layout run** to switch between the layouts of runs that share a
-record.
+Choose **Strain associations to review** in **Show** to find unconfirmed
+condition-to-strain links. Use **Plate layout run** when more than one run
+sharing the record has associations to review.
 
 In **Run Hub → Plots**, select a run, a plot, and a version to view the
 generated figure or a saved iteration. **Edit Plot** opens the selected

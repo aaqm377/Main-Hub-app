@@ -112,7 +112,7 @@ class DesktopExperimentRecordTests(unittest.TestCase):
         self.assertEqual(queued["figures"], 1)
         self.assertNotIn("Goal", [gap["section"] for gap in queued["gaps"]])
 
-    def test_completion_exposes_strain_associations_from_each_physical_run(self):
+    def test_completion_only_exposes_unconfirmed_groups_from_each_physical_run(self):
         companion = self.run.with_name("261120_record_smoke_r1_companion")
         companion.mkdir()
         _, metadata_text, body = self.note.read_text().split("---", 2)
@@ -122,23 +122,46 @@ class DesktopExperimentRecordTests(unittest.TestCase):
         (companion / f"{companion.name}.md").write_text("---\n" + yaml.safe_dump(metadata) + "---" + body)
         paths = (companion, self.run)
 
-        for path, strain in ((companion, "sAQM001U"), (self.run, "sAQM002")):
+        resolved_groups = [
+            {"id": "linked", "status": "linked", "strainID": "sAQM002",
+             "condition": {"condition": "Fixture A"}},
+            {"id": "none", "status": "noStrain", "condition": {"condition": "Fixture B"}},
+        ]
+        unresolved_groups = [
+            {"id": "pending", "status": "needsReview", "condition": {"condition": "Fixture C"}},
+            {"id": "reporter", "status": "needsReview", "condition": {"reporter": "Fixture D"}},
+            {"id": "blank", "status": "needsReview", "condition": {"condition": "Blank"}},
+            {"id": "unlabeled", "status": "needsReview", "condition": {"selection": "none"}},
+        ]
+        for path in paths:
             layout = path / "plate_layout.csv"
             setup = path / "plate_setup.xlsx"
             layout.write_text(f"Layout for {path.name}")
             setup.write_bytes(f"Workbook for {path.name}".encode())
             (path / "strain_associations.json").write_text(json.dumps({
-                "schema": 1, "run": path.name, "groups": [{"status": "linked", "strainID": strain}],
+                "schema": 1, "run": path.name,
+                "groups": resolved_groups + (unresolved_groups if path == companion else []),
                 "plateLayoutSHA256": sha256(layout.read_bytes()).hexdigest(),
                 "plateSetupSHA256": sha256(setup.read_bytes()).hexdigest(),
             }))
-            record, = self.session.completion(paths)
-            self.assertEqual(record["run"], self.run.name)
-            self.assertEqual(record["status"], "needsFigures")
-            expected = [companion.name] if path == companion else [self.run.name, companion.name]
-            self.assertEqual(record["strainRuns"], expected)
-            group, = self.session.handle(path, {"action": "strain_associations"})["strainAssociations"]["groups"]
-            self.assertEqual(group["strainID"], strain)
+
+        record, = self.session.completion(paths)
+        self.assertEqual(record["run"], self.run.name)
+        self.assertEqual(record["status"], "needsFigures")
+        self.assertEqual(record["pendingStrainRuns"], [companion.name])
+        action = {"action": "pending_strain_associations"}
+        self.assertEqual(self.session.handle(companion, action)["strainAssociations"]["groups"], unresolved_groups[:2])
+        self.assertEqual(self.session.handle(self.run, action)["strainAssociations"]["groups"], [])
+
+        manifest = companion / "strain_associations.json"
+        document = json.loads(manifest.read_text())
+        document["groups"] = [{**group, "status": "linked", "strainID": "sAQM001U"}
+                              for group in resolved_groups + unresolved_groups[:2]]
+        manifest.write_text(json.dumps(document))
+        record, = self.session.completion(paths)
+        self.assertEqual(record["pendingStrainRuns"], [])
+        self.assertEqual(self.session.handle(companion, action)["strainAssociations"]["groups"], [])
+        self.assertEqual(self.session.strain_associations(companion)["groups"], document["groups"])
 
     def test_curate_then_link_evidence_without_turning_figures_into_observations(self):
         svg = self.run / "results" / "svg" / "01_fixture.svg"
