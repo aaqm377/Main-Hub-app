@@ -474,6 +474,16 @@ class LibraryTests(unittest.TestCase):
                          {"paqm013", "paqm013e"})
         self.assertFalse(issues["saqm001u"])
 
+    def test_host_only_strain_accepts_explicit_none(self):
+        self.import_rows()
+        self.call("create_table", kind="strain", revision=self.call("catalog")["revision"],
+                  fields={"Strain Code": "sAQM002", "Host Strain": "MG1655", "Plasmid(s)": "None"})
+        detail = self.call("detail", id="saqm002")["detail"]
+        self.assertEqual(detail["issues"], [])
+        self.assertEqual(detail["upstream"], [])
+        fields = {field["id"]: field["value"] for field in detail["fields"]}
+        self.assertEqual(fields["Plasmid(s)"], "None")
+
     def test_tm_fragment_reads_only_linked_annealing_sequences_and_recorded_polymerase(self):
         self.import_rows()
         overhang, annealing = OLIGO_SEQUENCE_PARTS

@@ -298,7 +298,7 @@ def build_graph(imported, local, maps):
     for owner, record in records.items():
         for rule in by_kind[record["kind"]]:
             value = record["fields"].get(rule.field)
-            if not value:
+            if not value or (rule.field == "Plasmid(s)" and _comparison(value) == "none"):
                 continue
             if matches_reference(value, rule.allowed):
                 references = [value]
