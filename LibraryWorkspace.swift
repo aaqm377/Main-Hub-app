@@ -56,12 +56,13 @@ struct LibraryItem: Decodable, Identifiable {
     let code: String
     let kind: String
     let title: String
+    let displayTitle: String?
     let search: String
     let issueCount: Int
     let hasDiagram: Bool
 
     func matches(_ query: String) -> Bool {
-        let haystack = [code, title, search].joined(separator: " ")
+        let haystack = [code, displayTitle ?? title, search].joined(separator: " ")
         return query.split { $0 == ";" || $0.isWhitespace }
             .allSatisfy { haystack.localizedCaseInsensitiveContains($0) }
     }
@@ -109,11 +110,12 @@ struct LibraryDetail: Decodable, Identifiable {
     struct Field: Decodable, Identifiable {
         let id: String
         let value: String
+        let displayValue: String?
         let readOnly: Bool?
         let boldSuffix: String?
 
         var formattedValue: Text {
-            guard let boldSuffix, value.hasSuffix(boldSuffix) else { return Text(value) }
+            guard let boldSuffix, value.hasSuffix(boldSuffix) else { return Text(displayValue ?? value) }
             var sequence = AttributedString(String(value.dropLast(boldSuffix.count)))
             var annealing = AttributedString(boldSuffix)
             annealing.inlinePresentationIntent = .stronglyEmphasized
@@ -157,6 +159,7 @@ struct LibraryDetail: Decodable, Identifiable {
     let code: String
     let kind: String
     let title: String
+    let displayTitle: String?
     let fields: [Field]
     let origin: String
     let sheet: String?
@@ -469,7 +472,7 @@ struct LibraryWorkspace: View {
         List(visibleItems, selection: inventorySelection) { item in
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(item.code).fontWeight(.semibold)
+                    Text(item.displayTitle ?? item.code).fontWeight(.semibold)
                     if item.hasDiagram {
                         Image(systemName: "photo").foregroundStyle(.secondary).help("Indexed SVG")
                     }
@@ -478,7 +481,7 @@ struct LibraryWorkspace: View {
                             .help("\(item.issueCount) unresolved references")
                     }
                 }
-                if item.title != item.code {
+                if item.displayTitle == nil && item.title != item.code {
                     Text(item.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
@@ -576,6 +579,7 @@ struct LibraryWorkspace: View {
         let newRow = editingHere ? tableDraft?.newRow : nil
         let draftRows = newRow.map {
             [LibraryTableData.Row(id: $0.id, editable: true, cells: Array(repeating: "", count: group.table.columns.count),
+                                  displayValues: nil,
                                   boldSequenceSuffix: nil)]
         } ?? []
         return LibraryTable(columns: group.table.columns, editors: group.table.editors, rows: draftRows + rows,
@@ -653,7 +657,7 @@ struct LibraryWorkspace: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(record.code).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    Text(record.displayTitle ?? record.code).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Text(categoryName(record.kind)).font(.callout).foregroundStyle(.secondary)
                     if inventoryLayout == .table && !showingRecordPage {
                         Spacer()
@@ -663,7 +667,7 @@ struct LibraryWorkspace: View {
                         .help("Close Record")
                     }
                 }
-                if record.title != record.code {
+                if record.displayTitle == nil && record.title != record.code {
                     Text(record.title).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }
                 HStack {

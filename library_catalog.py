@@ -112,6 +112,17 @@ def catalog_id(value):
     return f"{prefix}AQM{number}{dot}{revision}"
 
 
+def plasmid_display_name(record):
+    code = record["id"]
+    name = record["title"]
+    if not code.startswith("pAQM") or CODE.fullmatch(code) is None:
+        return name
+    label = f"({code})"
+    tag = re.escape(label)
+    name = re.sub(rf"^{tag}(?:\s+|$)|\s+{tag}$", "", name, flags=re.IGNORECASE).strip()
+    return f"{label} {name}" if name and name.casefold() != code.casefold() else label
+
+
 def is_unsaved_strain(identifier):
     match = CODE.fullmatch(identifier)
     return bool(match and match["prefix"].lower() == "s" and (match["status"] or "").upper() == "U")

@@ -81,6 +81,37 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("(pAQM013)", strain["search"])
         self.assertIn("(pAQM090)", strain["search"])
 
+    def test_plasmid_labels_use_catalog_names_without_rewriting_edit_values(self):
+        self.import_rows()
+        self.call("create_table", kind="plasmid", revision=self.call("catalog")["revision"],
+                  fields={"Plasmid Code": "pAQM013E", "Plasmid Name": "External construct (pAQM013E)"})
+        raw = "Fixture template (pAQM090)\npAQM013E"
+        self.call("save_table", kind="strain", revision=self.call("catalog")["revision"],
+                  changes={"saqm001": {"Plasmid(s)": raw}})
+        displayed = "(pAQM090) Fixture template\n(pAQM013E) External construct"
+
+        items = {item["id"]: item for item in self.call("catalog")["items"]}
+        self.assertEqual(items["paqm013"]["displayTitle"], "(pAQM013) Fixture product")
+        self.assertEqual(items["paqm013e"]["displayTitle"], "(pAQM013E) External construct")
+        self.assertIn(displayed, items["saqm001"]["search"])
+        self.assertIn(raw, items["saqm001"]["search"])
+        plasmid = self.call("detail", id="paqm013e")["detail"]
+        self.assertEqual(plasmid["displayTitle"], "(pAQM013E) External construct")
+        self.assertEqual(plasmid["title"], "External construct (pAQM013E)")
+        strain = self.call("detail", id="saqm001")["detail"]
+        field = next(field for field in strain["fields"] if field["id"] == "Plasmid(s)")
+        self.assertEqual(field["displayValue"], displayed)
+        self.assertEqual(field["value"], raw)
+
+        tables = {entry["id"]: entry["table"] for entry in self.call("table")["tables"]}
+        strain_row, = tables["strain"]["rows"]
+        self.assertEqual(strain_row["displayValues"]["Plasmid(s)"], displayed)
+        self.assertEqual(strain_row["cells"][tables["strain"]["columns"].index("Plasmid(s)")], raw)
+        plasmid_row = next(row for row in tables["plasmid"]["rows"] if row["id"] == "paqm013e")
+        self.assertEqual(plasmid_row["displayValues"]["Plasmid Name"], plasmid["displayTitle"])
+        with self.session.storage() as (_, _, state):
+            self.assertEqual(state["local"]["saqm001"]["fields"]["Plasmid(s)"], raw)
+
     def test_catalog_search_includes_every_table_cell(self):
         self.import_rows()
         self.call("save", id="oaqm001", kind="oligo", revision=self.call("catalog")["revision"],

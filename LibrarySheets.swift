@@ -67,8 +67,10 @@ struct LibraryLinkSheet: View {
             TextField("Search matching records", text: $query).textFieldStyle(.roundedBorder)
             List(choices, selection: $selection) { item in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.code).fontWeight(.semibold)
-                    if item.title != item.code { Text(item.title).font(.caption).foregroundStyle(.secondary) }
+                    Text(item.displayTitle ?? item.code).fontWeight(.semibold)
+                    if item.displayTitle == nil && item.title != item.code {
+                        Text(item.title).font(.caption).foregroundStyle(.secondary)
+                    }
                 }.tag(item.id)
             }.listStyle(.inset)
             Divider()

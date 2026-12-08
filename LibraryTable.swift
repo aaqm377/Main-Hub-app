@@ -24,6 +24,7 @@ struct LibraryTableData: Decodable {
         let id: String
         let editable: Bool
         let cells: [String]
+        let displayValues: [String: String]?
         let boldSequenceSuffix: String?
     }
 
@@ -49,6 +50,11 @@ struct LibraryTable: NSViewRepresentable {
     let changes: [String: [String: String]]
     @Binding var selection: String?
     let onEdit: (String, String, String, String) -> Void
+
+    private func cellValue(_ record: LibraryTableData.Row, _ column: String, original: String) -> String {
+        if editing { return changes[record.id]?[column] ?? original }
+        return record.displayValues?[column] ?? original
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -183,7 +189,7 @@ struct LibraryTable: NSViewRepresentable {
             case "Date", "Date Ordered": return 140
             case "Notes", "Description", Self.fullSequenceColumn, "Benchling Name": return 260
             case "Overhang Sequence", Self.annealingColumn: return 165
-            case "Name", "Plasmid Name", "Project Name": return 245
+            case "Name", "Plasmid Name", "Plasmid(s)", "Project Name": return 245
             default: return max(114, CGFloat(name.count) * 7 + 20)
             }
         }
@@ -196,7 +202,7 @@ struct LibraryTable: NSViewRepresentable {
             let record = rows[row]
             var height = tableView.rowHeight
             for (column, original) in zip(tableView.tableColumns, record.cells) {
-                let value = content?.changes[record.id]?[column.title] ?? original
+                let value = content?.cellValue(record, column.title, original: original) ?? original
                 guard !value.isEmpty else { continue }
                 let pickerWidth: CGFloat = content?.editing == true && record.editable
                     && content?.editors[column.title]?.hasPicker == true ? 20 : 0
@@ -228,7 +234,7 @@ struct LibraryTable: NSViewRepresentable {
             let record = rows[row]
             let name = columns[index]
             let original = record.cells[index]
-            let value = content.changes[record.id]?[name] ?? original
+            let value = content.cellValue(record, name, original: original)
             let isNew = content.newRow?.id == record.id
             let editable = content.editing && record.editable && content.editableColumns.contains(name)
                 && (content.newRow == nil || isNew)

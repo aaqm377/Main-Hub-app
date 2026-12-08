@@ -21,7 +21,7 @@ from genbank_viewer import (
 )
 from library_catalog import (
     CATALOGS, CODE, LEGACY_OLIGO_BINDING, OLIGO_SEQUENCE, OLIGO_SEQUENCE_PARTS, RELATIONSHIPS,
-    build_graph, catalog_id, cell_text, display_fields, make_entity, normalize_oligo_parts,
+    build_graph, catalog_id, cell_text, display_fields, make_entity, normalize_oligo_parts, plasmid_display_name,
     read_workbook, read_workbook_columns, roadmap,
 )
 from library_field_types import FIELD_TYPES, validate_table_value
@@ -67,6 +67,21 @@ def record_table_fields(record, source_assembly=None):
     if source_assembly and not fields.get("Source assembly"):
         fields["Source assembly"] = source_assembly
     return fields, suffix
+
+
+def catalog_display_values(records, links, issues):
+    plasmids = {key: plasmid_display_name(record) for key, record in records.items()
+                if record["kind"] == "plasmid"}
+    display = {key: {"Plasmid Name": name} for key, name in plasmids.items()}
+    memberships = {}
+    for link in links:
+        if link["label"] == "Plasmid in strain":
+            memberships.setdefault(link["target"], []).append(plasmids[link["source"]])
+    for key, names in memberships.items():
+        # Keep the workbook text visible until all references can be resolved.
+        if not any(issue["field"] == "Plasmid(s)" for issue in issues[key]):
+            display[key] = {"Plasmid(s)": "\n".join(names)}
+    return display
 
 
 class LibrarySession:
@@ -273,12 +288,15 @@ class LibrarySession:
                 }}
             if action == "catalog":
                 assemblies = plasmid_source_assemblies(records, links)
+                display = catalog_display_values(records, links, issues)
                 items = []
                 for key, record in records.items():
                     fields, _ = record_table_fields(record, assemblies.get(key))
+                    displayed = display.get(key, {})
                     items.append({
                         "id": key, "code": record["id"], "kind": record["kind"], "title": record["title"],
-                        "search": " ".join(value for value in fields.values() if value),
+                        "displayTitle": displayed.get("Plasmid Name"),
+                        "search": " ".join(value for value in (*fields.values(), *displayed.values()) if value),
                         "issueCount": len(issues[key]), "hasDiagram": key in diagrams,
                     })
                 items.sort(key=lambda item: (list(CATALOGS).index(item["kind"]), item["id"]))
@@ -289,10 +307,11 @@ class LibrarySession:
             if action == "table":
                 kind = request.get("kind")
                 order = self.column_order(state)
+                display = catalog_display_values(records, links, issues)
                 if kind:
-                    return {"table": self.table(kind, records, links, order), "revision": revision}
+                    return {"table": self.table(kind, records, links, order, display=display), "revision": revision}
                 kinds = {record["kind"] for record in records.values()}
-                return {"tables": [{"id": group, "table": self.table(group, records, links, order)}
+                return {"tables": [{"id": group, "table": self.table(group, records, links, order, display=display)}
                                    for group in CATALOGS if group in kinds], "revision": revision}
             key = request["id"]
             if key not in records:
@@ -307,10 +326,14 @@ class LibrarySession:
                                     for rule in RELATIONSHIPS if rule.kind == record["kind"]]
                 spec = CATALOGS[record["kind"]]
                 values, suffix = display_fields(record)
+                displayed = catalog_display_values(records, links, issues).get(key, {})
                 names = dict.fromkeys((*spec.fields, *values))
                 populated = {name for name, value in values.items() if value}
                 fields = [{"id": name, "value": values.get(name, "")}
                           for name in names if visible_field(name, populated)]
+                for field in fields:
+                    if field["id"] in displayed:
+                        field["displayValue"] = displayed[field["id"]]
                 if record["kind"] == "oligo":
                     for field in fields:
                         if field["id"] == OLIGO_SEQUENCE:
@@ -318,6 +341,7 @@ class LibrarySession:
                         elif field["id"] == OLIGO_SEQUENCE_PARTS[1] and field["value"]:
                             field["boldSuffix"] = field["value"]
                 return {"detail": {"id": key, "code": record["id"], "kind": record["kind"], "title": record["title"],
+                                   "displayTitle": displayed.get("Plasmid Name"),
                                    "fields": fields, "origin": " · ".join(dict.fromkeys(filter(None, (
                                        record["origin"], record.get("sourceOrigin"))))), "sheet": record["sheet"],
                                    "row": record["row"], "issues": issues[key], "diagram": diagrams.get(key),
@@ -586,7 +610,7 @@ class LibrarySession:
         return make_entity(owner["kind"], fields)
 
     @staticmethod
-    def table(kind, records, links, order):
+    def table(kind, records, links, order, *, display=None):
         spec = CATALOGS.get(kind)
         if spec is None:
             raise ValueError("Choose a supported Library Hub category.")
@@ -615,10 +639,12 @@ class LibrarySession:
         read_only = formulas | {spec.id_field}
         if kind == "plasmid":
             read_only.add("Source assembly")
+        display = display or {}
         return {"columns": columns, "editors": editors,
                 "editableColumns": [name for name in columns if name not in read_only],
                 "newRecordColumns": [name for name in columns if name == spec.id_field or name not in formulas],
                 "rows": [{"id": key, "editable": bool(record["fields"].get(spec.id_field)),
+                          **({"displayValues": display[key]} if key in display else {}),
                           **({"boldSequenceSuffix": sequence_suffixes[key]} if key in sequence_suffixes else {}),
                           "cells": [fields[key].get(column, "") for column in columns]}
                          for key, record in ordered]}
