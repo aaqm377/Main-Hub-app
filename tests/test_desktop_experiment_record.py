@@ -112,6 +112,34 @@ class DesktopExperimentRecordTests(unittest.TestCase):
         self.assertEqual(queued["figures"], 1)
         self.assertNotIn("Goal", [gap["section"] for gap in queued["gaps"]])
 
+    def test_completion_exposes_strain_associations_from_each_physical_run(self):
+        companion = self.run.with_name("261120_record_smoke_r1_companion")
+        companion.mkdir()
+        _, metadata_text, body = self.note.read_text().split("---", 2)
+        metadata = yaml.safe_load(metadata_text)
+        metadata.update(note_role="mirror", local_run=companion.name,
+                        canonical_note=f"../{self.run.name}/{self.note.name}")
+        (companion / f"{companion.name}.md").write_text("---\n" + yaml.safe_dump(metadata) + "---" + body)
+        paths = (companion, self.run)
+
+        for path, strain in ((companion, "sAQM001U"), (self.run, "sAQM002")):
+            layout = path / "plate_layout.csv"
+            setup = path / "plate_setup.xlsx"
+            layout.write_text(f"Layout for {path.name}")
+            setup.write_bytes(f"Workbook for {path.name}".encode())
+            (path / "strain_associations.json").write_text(json.dumps({
+                "schema": 1, "run": path.name, "groups": [{"status": "linked", "strainID": strain}],
+                "plateLayoutSHA256": sha256(layout.read_bytes()).hexdigest(),
+                "plateSetupSHA256": sha256(setup.read_bytes()).hexdigest(),
+            }))
+            record, = self.session.completion(paths)
+            self.assertEqual(record["run"], self.run.name)
+            self.assertEqual(record["status"], "needsFigures")
+            expected = [companion.name] if path == companion else [self.run.name, companion.name]
+            self.assertEqual(record["strainRuns"], expected)
+            group, = self.session.handle(path, {"action": "strain_associations"})["strainAssociations"]["groups"]
+            self.assertEqual(group["strainID"], strain)
+
     def test_curate_then_link_evidence_without_turning_figures_into_observations(self):
         svg = self.run / "results" / "svg" / "01_fixture.svg"
         svg.parent.mkdir(parents=True)

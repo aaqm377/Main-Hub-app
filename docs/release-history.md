@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.29.1** | **52** | Installed bundle signature verified. |
-| Main Hub Check | **0.29.1** | **51** | Installed bundle signature and packaged setup tests verified. |
+| Main Hub | **0.29.2** | **54** | Installed bundle signature verified. |
+| Main Hub Check | **0.29.2** | **53** | Installed bundle signature and live workspace response decoding verified. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-08 | **0.29.2** | Patch | Record Completion opens with all records, shows strain associations above missing information, and lets users select a companion run’s plate layout. | Signed builds 53–54 and 53 automated tests passed. Swift decoded the packaged bridge responses for all 72 reviewed layouts. Native UI automation could not connect. |
 | 2026-12-08 | **0.29.1** | Patch | The MG1655 WT preset clears both parameter names, values, and units while keeping well replicate numbers. | Signed builds 51–52 and 52 automated tests passed, including five setup tests against the packaged Check app. |
 | 2026-12-08 | **0.29.0** | Minor | Plate Layout can verify strain associations from the Library and save them with the run. Added the MG1655 WT well preset. | Signed builds 49–50 and 52 automated tests passed, including five setup tests against the packaged Check app. Native UI automation could not connect. |
 | 2026-12-08 | **0.28.0** | Minor | Record Completion shows condition-to-strain links, wells, and review notes. Confirmed strain links open the corresponding Library record. | Signed builds 46–47 and 50 automated tests passed. Verified the packaged reader and the layout and workbook change checks. |

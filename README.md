@@ -134,6 +134,11 @@ section or entry, then review the Markdown diff before saving. **No figures
 yet** is a separate queue with a shortcut to the curated-evidence editor.
 Companion runs share one canonical record.
 
+Choose **With strain associations** in **Show** to find records with
+condition-to-strain links. The associations appear above missing information.
+Use **Plate layout run** to switch between the layouts of runs that share a
+record.
+
 In **Run Hub → Plots**, select a run, a plot, and a version to view the
 generated figure or a saved iteration. **Edit Plot** opens the selected
 version when it can be edited. In the plot editor, select a palette under

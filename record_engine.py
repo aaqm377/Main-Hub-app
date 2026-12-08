@@ -34,6 +34,7 @@ from functions.experiment_records.record_editor import (
     write_record_update,
 )
 from functions.experiment_records.research_records import ENTITY_TEMPLATES, RUN_ID
+from setup_strains import ASSOCIATIONS_FILE
 
 
 def _evidence_fields(value, available_figures):
@@ -99,10 +100,13 @@ class RecordSession:
             raise RecordEditError("Update this experiments workspace to use Record Completion.") from error
         historical = historical_completion_notes(self.workspace)
         rows = {}
+        strain_runs = set()
         for path in run_paths:
             run = path.name
             if not (RUN_ID.fullmatch(run) or (path / f"{run}.md").is_file()):
                 continue
+            if (path / ASSOCIATIONS_FILE).is_file():
+                strain_runs.add(run)
             try:
                 record, _ = self._load(path)
             except (OSError, ValueError, KeyError) as error:
@@ -122,6 +126,8 @@ class RecordSession:
                 }
             if record.is_mirror:
                 rows[canonical]["companions"].append(run)
+        for row in rows.values():
+            row["strainRuns"] = [run for run in (row["run"], *sorted(row["companions"])) if run in strain_runs]
         return sorted(rows.values(), key=lambda row: row["run"])
 
     def _load(self, run_path):
@@ -167,7 +173,7 @@ class RecordSession:
     def strain_associations(self, run_path):
         if run_path.resolve().parent != self.root:
             raise RecordEditError("Select a run from this workspace.")
-        path = run_path / "strain_associations.json"
+        path = run_path / ASSOCIATIONS_FILE
         if not path.is_file():
             return None
         document = json.loads(path.read_text(encoding="utf-8"))

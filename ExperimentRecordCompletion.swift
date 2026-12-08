@@ -41,10 +41,16 @@ struct ExperimentRecordCompletion: Decodable, Identifiable {
     let figures: Int
     let gaps: [ExperimentRecordGap]
     let companions: [String]
+    let strainRuns: [String]
     let history: [String]
     let error: String?
     var id: String { run }
     var gapCount: Int { gaps.reduce(0) { $0 + max(1, $1.fields.count) } }
+}
+
+private struct RecordCompletionRefresh: Equatable {
+    let catalog: Int
+    let manual: Int
 }
 
 struct ExperimentRecordCompletionWorkspace: View {
@@ -54,7 +60,7 @@ struct ExperimentRecordCompletionWorkspace: View {
     let openLibraryRecord: (String) -> Void
 
     @State private var rows: [ExperimentRecordCompletion] = []
-    @State private var filter: ExperimentRecordCompletion.Status? = .needsInformation
+    @State private var filter: Filter = .all
     @State private var search = ""
     @State private var selectedRun: String?
     @State private var editing: Edit?
@@ -68,15 +74,24 @@ struct ExperimentRecordCompletionWorkspace: View {
         var id: String { row.id }
     }
 
-    private struct LoadKey: Equatable {
-        let catalogRevision: Int
-        let refresh: Int
+    private enum Filter: Hashable {
+        case all, associations, status(ExperimentRecordCompletion.Status)
+
+        func includes(_ row: ExperimentRecordCompletion) -> Bool {
+            switch self {
+            case .all: true
+            case .associations: !row.strainRuns.isEmpty
+            case .status(let status): row.status == status
+            }
+        }
     }
+
+    private var revision: RecordCompletionRefresh { .init(catalog: catalogRevision, manual: refresh) }
 
     private var filtered: [ExperimentRecordCompletion] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return rows.filter { row in
-            (filter == nil || row.status == filter)
+            filter.includes(row)
                 && (query.isEmpty || ([row.run, row.title] + row.companions)
                     .contains { $0.localizedCaseInsensitiveContains(query) })
         }
@@ -98,7 +113,7 @@ struct ExperimentRecordCompletionWorkspace: View {
                 }
             }.frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: LoadKey(catalogRevision: catalogRevision, refresh: refresh)) { await reload() }
+        .task(id: revision) { await reload() }
         .onChange(of: filter) { _, _ in selectVisibleRun() }
         .onChange(of: search) { _, _ in selectVisibleRun() }
         .sheet(item: $editing) { edit in
@@ -119,10 +134,11 @@ struct ExperimentRecordCompletionWorkspace: View {
                     .disabled(loading)
                 }
                 Picker("Show", selection: $filter) {
+                    Text("All records (\(rows.count))").tag(Filter.all)
+                    Text("With strain associations (\(rows.count { !$0.strainRuns.isEmpty }))").tag(Filter.associations)
                     ForEach(ExperimentRecordCompletion.Status.allCases, id: \.self) { status in
-                        Text("\(status.label) (\(rows.count { $0.status == status }))").tag(Optional(status))
+                        Text("\(status.label) (\(rows.count { $0.status == status }))").tag(Filter.status(status))
                     }
-                    Text("All records (\(rows.count))").tag(nil as ExperimentRecordCompletion.Status?)
                 }
                 TextField("Find an experiment", text: $search).textFieldStyle(.roundedBorder)
                 if !error.isEmpty {
@@ -167,6 +183,13 @@ struct ExperimentRecordCompletionWorkspace: View {
                     Label(error, systemImage: "exclamationmark.circle").textSelection(.enabled)
                 } else {
                     figureStatus(row)
+                }
+                if !row.strainRuns.isEmpty {
+                    Divider()
+                    RecordStrainAssociationSection(recordRun: row.run, runs: row.strainRuns, revision: revision, send: send,
+                                                   openLibraryRecord: openLibraryRecord)
+                }
+                if row.error == nil {
                     Divider()
                     if row.gaps.isEmpty {
                         Label("No gaps detected in the completion fields", systemImage: "checkmark.circle")
@@ -175,8 +198,6 @@ struct ExperimentRecordCompletionWorkspace: View {
                         ForEach(row.gaps) { gap in gapRow(gap, for: row) }
                     }
                 }
-                Divider()
-                RecordStrainAssociationSection(run: row.run, send: send, openLibraryRecord: openLibraryRecord)
                 if !row.history.isEmpty {
                     Divider()
                     DisclosureGroup("September 29, 2026 review notes") {
@@ -242,7 +263,7 @@ struct ExperimentRecordCompletionWorkspace: View {
             guard !Task.isCancelled else { return }
             rows = result
             error = ""
-            if !rows.contains(where: { $0.id == selectedRun }) { selectVisibleRun() }
+            selectVisibleRun()
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
@@ -294,61 +315,96 @@ struct RecordStrainAssociations: Decodable {
 }
 
 private struct RecordStrainAssociationSection: View {
-    let run: String
+    let recordRun: String
+    let runs: [String]
+    let revision: RecordCompletionRefresh
     let send: (ExperimentRecordRequest) async throws -> ExperimentRecordReply
     let openLibraryRecord: (String) -> Void
+    @State private var selectedRun = ""
+    @State private var expanded = true
     @State private var associations: RecordStrainAssociations?
     @State private var failed: String?
     @State private var loading = true
 
+    private struct LoadKey: Equatable {
+        let run: String
+        let revision: RecordCompletionRefresh
+    }
+
     var body: some View {
-        DisclosureGroup("Strain associations") {
-            if loading {
-                ProgressView().controlSize(.small)
-            } else if let failed {
-                Label(failed, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-            } else if let associations {
-                VStack(alignment: .leading, spacing: 10) {
+        let run = runs.contains(selectedRun) ? selectedRun : runs.first ?? ""
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 10) {
+                if runs.count > 1 {
+                    Picker("Plate layout run", selection: Binding(get: { run }, set: { selectedRun = $0 })) {
+                        ForEach(runs, id: \.self) { Text($0).tag($0) }
+                    }
+                } else if run != recordRun {
+                    Text("Plate layout · " + run).font(.caption).foregroundStyle(.secondary)
+                }
+                associationContent
+            }.padding(.top, 6)
+        } label: {
+            HStack {
+                Text("Strain associations").font(.headline).accessibilityAddTraits(.isHeader)
+                if let associations {
                     let linked = associations.groups.filter { $0.status == .linked }.count
                     let pending = associations.groups.filter { $0.status == .needsReview }.count
                     let blanks = associations.groups.count - linked - pending
-                    Text("\(linked) linked · \(pending) need review · \(blanks) blanks")
+                    Text("\(linked) linked · \(pending) need review · \(blanks) without strains")
                         .font(.caption).foregroundStyle(.secondary)
-                    ForEach(associations.groups) { group in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(group.name).fontWeight(.medium)
-                                Spacer()
-                                if let strain = group.strainID {
-                                    Button(strain) { openLibraryRecord(strain.lowercased()) }.buttonStyle(.link)
-                                } else if let candidate = group.candidateStrainID {
-                                    Text("Suggested \(candidate)").foregroundStyle(.secondary)
-                                }
-                            }
-                            ForEach(group.wells.indices, id: \.self) { index in
-                                Text(group.wells[index].display)
-                            }
-                            if !group.treatment.isEmpty { Text(group.treatment) }
-                            if let reason = group.reason { Text(reason).foregroundStyle(.orange) }
-                            if !group.evidence.isEmpty { Text(group.evidence).foregroundStyle(.secondary) }
-                            Divider()
-                        }
-                        .font(.callout).textSelection(.enabled)
-                    }
-                }.padding(.top, 6)
-            } else {
-                Text("No strain associations have been recorded for this run.")
-                    .font(.callout).foregroundStyle(.secondary)
+                }
             }
         }
-        .task(id: run) {
-            defer { loading = false }
-            do {
-                let reply = try await send(ExperimentRecordRequest(action: "strain_associations", run: run))
-                associations = reply.strainAssociations
-            } catch {
-                if !Task.isCancelled { failed = error.localizedDescription }
+        .task(id: LoadKey(run: run, revision: revision)) { await reload(run) }
+    }
+
+    @ViewBuilder private var associationContent: some View {
+        if loading {
+            ProgressView().controlSize(.small)
+        } else if let failed {
+            Label(failed, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        } else if let associations {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(associations.groups) { group in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(group.name).fontWeight(.medium)
+                            Spacer()
+                            if let strain = group.strainID {
+                                Button(strain) { openLibraryRecord(strain.lowercased()) }.buttonStyle(.link)
+                            } else if let candidate = group.candidateStrainID {
+                                Text("Suggested \(candidate)").foregroundStyle(.secondary)
+                            }
+                        }
+                        ForEach(group.wells.indices, id: \.self) { index in
+                            Text(group.wells[index].display)
+                        }
+                        if !group.treatment.isEmpty { Text(group.treatment) }
+                        if let reason = group.reason { Text(reason).foregroundStyle(.orange) }
+                        if !group.evidence.isEmpty { Text(group.evidence).foregroundStyle(.secondary) }
+                        Divider()
+                    }
+                    .font(.callout).textSelection(.enabled)
+                }
             }
+        } else {
+            Text("No strain associations have been recorded for this run.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func reload(_ run: String) async {
+        loading = true
+        failed = nil
+        associations = nil
+        defer { if !Task.isCancelled { loading = false } }
+        do {
+            let reply = try await send(ExperimentRecordRequest(action: "strain_associations", run: run))
+            guard !Task.isCancelled else { return }
+            associations = reply.strainAssociations
+        } catch {
+            if !Task.isCancelled { failed = error.localizedDescription }
         }
     }
 }
