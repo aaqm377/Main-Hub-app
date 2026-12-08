@@ -1042,6 +1042,9 @@ private struct DesktopWorkspace: View {
     @State private var catalogRevision = 0
     @State private var libraryRefresh = 0
     @State private var libraryTarget: LibraryRecordTarget?
+    @State private var recordConditionTarget: RunConditionTarget?
+    @State private var pendingConditionTarget: RunConditionTarget?
+    @State private var recordDraftDirty = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1063,6 +1066,14 @@ private struct DesktopWorkspace: View {
         }
         .frame(minWidth: 940, minHeight: 610)
         .task { await editor.restoreWorkspace() }
+        .alert("Discard unsaved experiment record edits?", isPresented: Binding(
+            get: { pendingConditionTarget != nil }, set: { if !$0 { pendingConditionTarget = nil } }),
+               presenting: pendingConditionTarget) { target in
+            Button("Cancel", role: .cancel) {}
+            Button("Discard and Open Condition", role: .destructive) { followCondition(target) }
+        } message: { target in
+            Text("Opening \(target.run) will switch away from the current experiment record.")
+        }
         .task(id: LifecycleKey(workspace: editor.workspace, run: editor.run, revision: catalogRevision, page: page)) {
             lifecycleError = ""
             guard let workspace = editor.workspace else { return }
@@ -1106,7 +1117,9 @@ private struct DesktopWorkspace: View {
                         .opacity(showSetup ? 1 : 0)
                         .allowsHitTesting(showSetup)
                         .accessibilityHidden(!showSetup)
-                    ExperimentRecordWorkspace(run: editor.run, active: showRecord, send: editor.experimentRecord)
+                    ExperimentRecordWorkspace(run: editor.run, active: showRecord, send: editor.experimentRecord,
+                                              onDirtyChanged: { recordDraftDirty = $0 },
+                                              conditionTarget: recordConditionTarget, openLibraryRecord: openLibraryRecord)
                         .id(editor.run)
                         .opacity(showRecord ? 1 : 0)
                         .allowsHitTesting(showRecord)
@@ -1279,6 +1292,24 @@ private struct DesktopWorkspace: View {
         navigate(.libraryRecords)
     }
 
+    private func openCondition(_ run: String, _ condition: String) {
+        let target = RunConditionTarget(run: run, condition: condition)
+        if recordDraftDirty && editor.run != run {
+            pendingConditionTarget = target
+        } else {
+            followCondition(target)
+        }
+    }
+
+    private func followCondition(_ target: RunConditionTarget) {
+        Task {
+            if editor.run != target.run { await editor.chooseRun(target.run) }
+            guard editor.run == target.run else { return }
+            recordConditionTarget = target
+            navigate(.record)
+        }
+    }
+
     private var welcome: some View {
         ContentUnavailableView {
             Label("Open a workspace", systemImage: "folder")
@@ -1325,7 +1356,8 @@ private struct DesktopWorkspace: View {
              .phusionMix, .taqMix, .dpniMix, .pcr, .touchdownPCR, .dpniDigest, .gibson, .goldenGate:
             let showingRecords = page == .libraryRecords
             ZStack {
-                LibraryWorkspace(send: editor.library, refresh: libraryRefresh, requestedRecord: libraryTarget)
+                LibraryWorkspace(send: editor.library, refresh: libraryRefresh, requestedRecord: libraryTarget,
+                                 openCondition: openCondition)
                     .opacity(showingRecords ? 1 : 0)
                     .allowsHitTesting(showingRecords)
                     .accessibilityHidden(!showingRecords)

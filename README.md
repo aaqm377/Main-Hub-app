@@ -125,6 +125,13 @@ match. Save the setup to record the strain links.
 
 ## Run Hub
 
+Open **Experiment Record → Conditions** to inspect the selected run's
+condition groups, strains, plasmids, treatments, and replicate wells.
+Strain and plasmid IDs open their Library records. In **Library Hub →
+Records → Strains**, the **Experiments** tab lists confirmed uses of the
+selected strain. Click a condition to open and highlight it on its physical
+run, including companion runs that share a Markdown record.
+
 Open **Run Hub → Record Completion** to find gaps in canonical run Markdown.
 **Needs information** shows runs that have curated figures and still have
 fields or sections to fill. Choose **Fill In…** to jump to the relevant

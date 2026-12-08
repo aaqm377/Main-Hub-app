@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from condition_usage import ConditionUsage
 from functions.main_hub.integrated_setup import CONTROL_OPTIONS, REFERENCE_OPTIONS, SELECTION_OPTIONS
 from processing_engine import ProcessingSession
 from record_engine import RecordSession
@@ -62,14 +63,17 @@ class DesktopExperimentSetupTests(unittest.TestCase):
 
     def test_verify_strains_and_open_saved_plate_associations(self):
         name, yaml = self.create_draft()
-        self.setup("edit_wells", wells=["A1", "A2"], values={"condition": "Example", "reporter": "Reporter"})
-        self.setup("edit_wells", wells=["A2"], values={"parameter_1_value": "1"})
+        self.setup("edit_wells", wells=["A1", "A2", "B3"], values={
+            "condition": "Example", "reporter": "Reporter", "parameter_1": "Light", "parameter_1_units": "%",
+            "parameter_1_value": "0",
+        })
+        self.setup("edit_wells", wells=["A2"], values={"parameter_1_value": "100"})
         self.setup("edit_wells", wells=["A3"], preset="blank")
         self.setup("edit_wells", wells=["B1"], values={"condition": "Unknown"})
         result = self.setup("edit_wells", wells=["B2"], preset="mg1655_wt")
         groups = {group["condition"]: group for group in result["strainGroups"]}
         example = groups["Example"]["id"]
-        self.assertEqual(groups["Example"]["wells"], [{"plate": 1, "wells": ["A1", "A2"]}])
+        self.assertEqual(groups["Example"]["wells"], [{"plate": 1, "wells": ["A1", "A2", "B3"]}])
         for code, label in (("pAQM001E", "Condition Fixture"), ("pAQM002E", "Reporter Fixture")):
             added = self.setup("strain_add_plasmid", strainGroup=example, values={
                 "Plasmid Code": code, "Plasmid Name": label,
@@ -107,12 +111,43 @@ class DesktopExperimentSetupTests(unittest.TestCase):
         self.assertEqual([link["status"] for link in links].count("noStrain"), 1)
         self.assertEqual([link.get("strainID") for link in links].count(strain), 2)
         self.assertTrue(any(link["status"] == "needsReview" for link in links))
+
+        usage = ConditionUsage(records, library)
+        conditions = usage.conditions(path)
+        self.assertIsNone(conditions["warning"])
+        self.assertEqual(len(conditions["rows"]), 4)
+        experiments = usage.experiments(strain, [path])
+        self.assertEqual(experiments["warnings"], [])
+        run, = experiments["runs"]
+        self.assertEqual(run["id"], name)
+        self.assertEqual([row["condition"]["parameter_1_value"] for row in run["rows"]], ["0", "100"])
+        condition, = [row for row in conditions["rows"] if row["id"] == run["rows"][0]["id"]]
+        self.assertEqual(condition["wells"][0]["wells"], ["A1", "B3"])
+        self.assertEqual(condition["strain"]["code"], strain)
+        self.assertEqual([(item["name"], item["roles"]) for item in condition["plasmids"]],
+                         [("(pAQM001E) Condition Fixture", ["condition"]),
+                          ("(pAQM002E) Reporter Fixture", ["reporter"])])
+
         edit = self.setup("start", mode="edit", source=name, plateCount=1)
         self.assertEqual(edit["strainSelections"], planned)
         rename = self.setup("rename_preview", name="261121_native_smoke_r1")
         renamed = self.setup("rename", token=rename["token"], confirmed=True, overwriteName=name)
         self.assertEqual(renamed["strainSelections"], planned)
-        self.assertEqual(records.strain_associations(self.root / renamed["name"])["groups"], links)
+        renamed_path = self.root / renamed["name"]
+        self.assertEqual(records.strain_associations(renamed_path)["groups"], links)
+        (renamed_path / "plate_layout.csv").write_bytes((renamed_path / "plate_layout.csv").read_bytes() + b"\n")
+        stale = usage.conditions(renamed_path)
+        self.assertIn("Plate Setup changed", stale["warning"])
+        self.assertEqual([row["status"] for row in stale["rows"]], ["needsReview"] * 4)
+        self.assertEqual(stale["rows"][0]["wells"][0]["wells"], ["A1", "B3"])
+        experiments = usage.experiments(strain, [renamed_path, path])
+        self.assertEqual(experiments["runs"], [])
+        self.assertEqual(len(experiments["warnings"]), 1)
+
+        (renamed_path / "strain_associations.json").unlink()
+        unreviewed = usage.conditions(renamed_path)
+        self.assertEqual(unreviewed["rows"], stale["rows"])
+        self.assertIsNone(unreviewed["warning"])
 
     def test_plate_clipboard_edit_and_rename_keep_canonical_run_data(self):
         name, yaml = self.create_draft()

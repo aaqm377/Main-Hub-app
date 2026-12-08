@@ -165,39 +165,50 @@ def read_setup_assignments(run_path):
     return assignments, True
 
 
-def write_associations(run_path, assignments):
-    layout = run_path / "plate_layout.csv"
-    workbook = run_path / "plate_setup.xlsx"
+def layout_condition_groups(layout, *, include_legacy=False):
     buckets = {}
     with layout.open(newline="", encoding="utf-8-sig") as file:
         for well in csv.DictReader(file):
             key = pair_id(well)
             if well["occupied"] != "true" or key == '["",""]':
                 continue
-            signature = (key, tuple(well[field] for field in DETAILS))
+            condition = {field: well[field] for field in DETAILS if well[field]}
+            if include_legacy:
+                extra = json.loads(well.get("unparsed_lines_json") or "[]")
+                if extra:
+                    condition["Legacy treatment or extra source text"] = "\n".join(extra)
+            signature = (key, tuple(condition.items()))
             bucket = buckets.setdefault(signature, {})
             plate = (int(well["plate"]), well["plate_type"] or "Role pending", well["source_sheet"])
             bucket.setdefault(plate, []).append(well["well"])
+    return [(key, {
+        "id": str(number),
+        "condition": dict(details),
+        "wells": [{"plate": plate, "role": role, "sheet": sheet, "wells": wells}
+                  for (plate, role, sheet), wells in plates.items()],
+    }) for number, ((key, details), plates) in enumerate(buckets.items(), 1)]
+
+
+def write_associations(run_path, assignments):
+    layout = run_path / "plate_layout.csv"
+    workbook = run_path / "plate_setup.xlsx"
+    buckets = layout_condition_groups(layout)
     if set(assignments) - {key for key, _ in buckets}:
         raise ValueError("Saved Plate Setup did not contain every associated condition.")
     groups = []
-    for (key, details), plates in buckets.items():
+    for key, group in buckets:
         choice = assignments.get(key, {})
         strain = choice.get("strainID")
-        no_strain = choice.get("noStrain") or (details[0].casefold() == "blank" and not details[1])
-        row = {
-            "id": str(len(groups) + 1),
-            "status": "linked" if strain else "noStrain" if no_strain else "needsReview",
-            "condition": dict((name, value) for name, value in zip(DETAILS, details) if value),
-            "wells": [{"plate": plate, "role": role, "sheet": sheet, "wells": wells}
-                      for (plate, role, sheet), wells in plates.items()],
-            "evidence": "Verified during Plate Layout setup." if strain else "",
-        }
+        condition = group["condition"]
+        no_strain = choice.get("noStrain") or (condition.get("condition", "").casefold() == "blank"
+                                              and not condition.get("reporter"))
+        group["status"] = "linked" if strain else "noStrain" if no_strain else "needsReview"
+        group["evidence"] = "Verified during Plate Layout setup." if strain else ""
         if strain:
-            row["strainID"] = strain
+            group["strainID"] = strain
         elif not no_strain:
-            row["reason"] = "Verify the strain for this condition in Plate Layout."
-        groups.append(row)
+            group["reason"] = "Verify the strain for this condition in Plate Layout."
+        groups.append(group)
     document = {"schema": 1, "run": run_path.name,
                 "plateLayoutSHA256": sha256(layout.read_bytes()).hexdigest(),
                 "plateSetupSHA256": sha256(workbook.read_bytes()).hexdigest(),

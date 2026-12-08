@@ -30,6 +30,7 @@ struct LibraryReply: Decodable {
     let table: LibraryTableData?
     let tables: [LibraryTableGroup]?
     let detail: LibraryDetail?
+    let strainExperiments: StrainExperiments?
     let importReview: LibraryImportReview?
     let lastImport: LibraryImport?
     let suggestedWorkbook: String?
@@ -183,6 +184,7 @@ struct LibraryWorkspace: View {
     let send: (LibraryRequest) async throws -> LibraryReply
     let refresh: Int
     let requestedRecord: LibraryRecordTarget?
+    let openCondition: (String, String) -> Void
 
     @State private var catalog: LibraryReply?
     @State private var handledRecord: LibraryRecordTarget?
@@ -209,7 +211,7 @@ struct LibraryWorkspace: View {
     @State private var busy = false
 
     private enum Page: String {
-        case details = "Details", roadmap = "Roadmap", svg = "SVG", sequence = "GenBank"
+        case details = "Details", roadmap = "Roadmap", experiments = "Experiments", svg = "SVG", sequence = "GenBank"
     }
 
     private enum InventoryLayout: String {
@@ -674,6 +676,7 @@ struct LibraryWorkspace: View {
                     Picker("Record view", selection: $mode) {
                         Text(Page.details.rawValue).tag(Page.details)
                         Text(Page.roadmap.rawValue).tag(Page.roadmap)
+                        if record.kind == "strain" { Text(Page.experiments.rawValue).tag(Page.experiments) }
                         if record.diagram != nil { Text(Page.svg.rawValue).tag(Page.svg) }
                         if record.diagram?.genBankResources.isEmpty == false {
                             Text(Page.sequence.rawValue).tag(Page.sequence)
@@ -699,6 +702,12 @@ struct LibraryWorkspace: View {
                 LibraryRoadmap(record: record, items: catalog?.items ?? [], layout: $roadmapLayout,
                                back: roadmapHistory.isEmpty ? nil : goBackInRoadmap,
                                open: openFromRoadmap)
+            case .experiments:
+                if record.kind == "strain" {
+                    StrainExperimentTable(strain: record.id, send: send, openCondition: openCondition)
+                } else {
+                    fields(record)
+                }
             case .svg:
                 if let diagram = record.diagram {
                     PlasmidDetail(item: diagram, send: send, openLibraryRecord: openFromSequence).id(diagram.id)
@@ -716,6 +725,9 @@ struct LibraryWorkspace: View {
         .onChange(of: record.diagram?.id, initial: true) { _, diagram in
             if diagram == nil && mode == .svg { mode = .details }
             if record.diagram?.genBankResources.isEmpty != false && mode == .sequence { mode = .details }
+        }
+        .onChange(of: record.kind, initial: true) { _, kind in
+            if kind != "strain" && mode == .experiments { mode = .details }
         }
     }
 

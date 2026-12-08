@@ -46,6 +46,7 @@ from results_engine import ResultsSession
 from record_engine import RecordSession
 from markdown_preview import render_markdown_preview
 from library_engine import LibrarySession
+from condition_usage import ConditionUsage
 
 VISIBLE_FIELDS = {
     section: tuple({"id": field, "label": LABELS.get(field, field.replace("_", " ").capitalize())}
@@ -77,11 +78,16 @@ class Session:
         self.results = ResultsSession(WORKSPACE)
         self.records = RecordSession(WORKSPACE)
         self.library = LibrarySession(WORKSPACE)
+        self.conditions = ConditionUsage(self.records, self.library)
 
     def handle(self, request):
         action = request["action"]
         if action == "library":
-            return self.library.handle(request["library"])
+            library = request["library"]
+            if library["action"] == "strain_experiments":
+                return {"strainExperiments": self.conditions.experiments(
+                    library["id"], (run.path for run in self.runs.values()))}
+            return self.library.handle(library)
         if action == "setup":
             return self.setup.handle(request["setup"])
         if action == "process":
@@ -145,8 +151,11 @@ class Session:
         if action == "results":
             return self.results.handle(describe_run(run.path), request["results"])
         if action == "record":
-            result = self.records.handle(run.path, request["record"])
-            if request["record"]["action"] == "markdown_preview":
+            record = request["record"]
+            if record["action"] == "conditions":
+                return {"conditions": self.conditions.conditions(run.path)}
+            result = self.records.handle(run.path, record)
+            if record["action"] == "markdown_preview":
                 result = {"html": render_markdown_preview(
                     result["markdown"], result["canonicalPath"], WORKSPACE)}
             return result

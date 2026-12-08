@@ -93,12 +93,14 @@ struct ExperimentRecordReply: Decodable {
     let message: String?
     let html: String?
     let strainAssociations: RecordStrainAssociations?
+    let conditions: RunConditions?
 }
 
 private enum RecordPage: String, CaseIterable {
     case narrative = "Narrative"
     case entries = "Research entries"
     case evidence = "Curated evidence"
+    case conditions = "Conditions"
 }
 
 struct ExperimentRecordWorkspace: View {
@@ -108,6 +110,8 @@ struct ExperimentRecordWorkspace: View {
     var focus: ExperimentRecordFocus? = nil
     var onSaved: () -> Void = {}
     var onDirtyChanged: (Bool) -> Void = { _ in }
+    var conditionTarget: RunConditionTarget? = nil
+    var openLibraryRecord: ((String) -> Void)? = nil
 
     @State private var document: ExperimentRecordDocument?
     @State private var texts: [String: String] = [:]
@@ -126,6 +130,7 @@ struct ExperimentRecordWorkspace: View {
     @State private var message = ""
     @State private var previewHTML: String?
     @State private var previewError: String?
+    @State private var conditionsRefresh = 0
 
     private struct MarkdownDraft: Equatable {
         let revision: String
@@ -133,7 +138,7 @@ struct ExperimentRecordWorkspace: View {
     }
 
     private var markdownDraft: MarkdownDraft? {
-        guard active, let document else { return nil }
+        guard active, page != .conditions, let document else { return nil }
         return MarkdownDraft(revision: document.revision, changes: changes)
     }
 
@@ -142,6 +147,7 @@ struct ExperimentRecordWorkspace: View {
         case .narrative: narrativeSection
         case .entries: entrySection
         case .evidence: "Curated evidence"
+        case .conditions: ""
         }
     }
 
@@ -162,36 +168,26 @@ struct ExperimentRecordWorkspace: View {
             if run.isEmpty {
                 ContentUnavailableView("Select an experiment", systemImage: "doc.text",
                                        description: Text("Choose a run to open its experiment record."))
-            } else if let document {
-                header(document)
-                Divider()
-                HSplitView {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            switch page {
-                            case .narrative: narrativeEditor(document)
-                            case .entries: entryEditor(document)
-                            case .evidence: evidenceEditor(document)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(18)
-                        .disabled(busy)
-                    }
-                    .frame(minWidth: 310, idealWidth: 410)
-                    previewPane.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
-                }
-                Divider()
-                saveBar(document)
-            } else if busy {
-                ProgressView("Loading experiment record…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ContentUnavailableView {
-                    Label("Experiment record unavailable", systemImage: "doc.text")
-                } description: {
-                    if !error.isEmpty { Text(error).textSelection(.enabled) }
-                } actions: {
-                    Button("Reload Record") { load() }
+                if document != nil || openLibraryRecord != nil {
+                    header(document)
+                    Divider()
+                }
+                if page == .conditions, let openLibraryRecord {
+                    RunConditionTable(run: run, target: conditionTarget, refresh: conditionsRefresh,
+                                      send: send, openLibraryRecord: openLibraryRecord)
+                } else if let document {
+                    recordEditor(document)
+                } else if busy {
+                    ProgressView("Loading experiment record…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView {
+                        Label("Experiment record unavailable", systemImage: "doc.text")
+                    } description: {
+                        if !error.isEmpty { Text(error).textSelection(.enabled) }
+                    } actions: {
+                        Button("Reload Record") { load() }
+                    }
                 }
             }
         }
@@ -201,6 +197,9 @@ struct ExperimentRecordWorkspace: View {
             }
         }
         .onChange(of: changes.isEmpty, initial: true) { _, clean in onDirtyChanged(!clean) }
+        .onChange(of: conditionTarget, initial: true) { _, target in
+            if target?.run == run && openLibraryRecord != nil { page = .conditions }
+        }
         .task(id: markdownDraft) {
             if let draft = markdownDraft { await updateMarkdownPreview(draft) }
         }
@@ -208,6 +207,30 @@ struct ExperimentRecordWorkspace: View {
             ExperimentRecordReviewSheet(report: report, busy: busy, error: error) {
                 save(token: report.token)
             }
+        }
+    }
+
+    private func recordEditor(_ document: ExperimentRecordDocument) -> some View {
+        VStack(spacing: 0) {
+            HSplitView {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch page {
+                        case .narrative: narrativeEditor(document)
+                        case .entries: entryEditor(document)
+                        case .evidence: evidenceEditor(document)
+                        case .conditions: EmptyView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(18)
+                    .disabled(busy)
+                }
+                .frame(minWidth: 310, idealWidth: 410)
+                previewPane.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Divider()
+            saveBar(document)
         }
     }
 
@@ -245,30 +268,43 @@ struct ExperimentRecordWorkspace: View {
         }
     }
 
-    private func header(_ document: ExperimentRecordDocument) -> some View {
+    private func header(_ document: ExperimentRecordDocument?) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Experiment Record").font(.headline).accessibilityAddTraits(.isHeader)
-                    Text(document.isMirror ? "Editing canonical record for " + document.canonicalRun : document.canonicalRun)
+                    Text(page == .conditions ? run : recordLabel(document))
                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
-                Button("Open Markdown") { NSWorkspace.shared.open(URL(fileURLWithPath: document.canonicalPath)) }
-                Button("Reload Record") {
-                    if changes.isEmpty { load() } else { confirmReload = true }
-                }.disabled(busy)
-                .confirmationDialog("Discard unsaved record changes and reload?", isPresented: $confirmReload) {
-                    Button("Reload Record", role: .destructive) { load() }
+                if page == .conditions {
+                    Button("Refresh Conditions") { conditionsRefresh += 1 }
+                } else {
+                    if let document {
+                        Button("Open Markdown") { NSWorkspace.shared.open(URL(fileURLWithPath: document.canonicalPath)) }
+                    }
+                    Button("Reload Record") {
+                        if changes.isEmpty { load() } else { confirmReload = true }
+                    }.disabled(busy)
+                    .confirmationDialog("Discard unsaved record changes and reload?", isPresented: $confirmReload) {
+                        Button("Reload Record", role: .destructive) { load() }
+                    }
                 }
             }
             Picker("Record section", selection: $page) {
-                ForEach(RecordPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(RecordPage.allCases.filter { $0 != .conditions || openLibraryRecord != nil }, id: \.self) {
+                    Text($0.rawValue).tag($0)
+                }
             }.pickerStyle(.segmented).labelsHidden()
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    private func recordLabel(_ document: ExperimentRecordDocument?) -> String {
+        guard let document else { return run }
+        return document.isMirror ? "Editing canonical record for " + document.canonicalRun : document.canonicalRun
     }
 
     private func narrativeEditor(_ document: ExperimentRecordDocument) -> some View {

@@ -203,10 +203,16 @@ class RecordSession:
                 groups.append(group)
         return groups
 
-    def strain_associations(self, run_path):
+    def strain_associations(self, run_path, *, linked_strain=None):
         document = self._read_strain_associations(run_path)
         if document is None:
             return None
+        if linked_strain is not None:
+            groups = [group for group in document["groups"] if group.get("status") == "linked"
+                      and (group.get("strainID") or "").casefold() == linked_strain.casefold()]
+            if not groups:
+                return None
+            document = {**document, "groups": groups}
         for filename, digest_key in (("plate_layout.csv", "plateLayoutSHA256"),
                                      ("plate_setup.xlsx", "plateSetupSHA256")):
             source = run_path / filename
