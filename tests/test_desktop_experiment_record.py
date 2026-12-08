@@ -1,6 +1,8 @@
 """Native record requests exercise the same canonical files as Marimo."""
 
 from copy import deepcopy
+from hashlib import sha256
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -34,6 +36,25 @@ class DesktopExperimentRecordTests(unittest.TestCase):
         if document is not None:
             values["revision"] = document["revision"]
         return self.session.handle(self.run, {"action": action, **values})
+
+    def test_strain_associations_reject_stale_plate_layout_or_workbook(self):
+        self.assertIsNone(self.record("strain_associations")["strainAssociations"])
+        layout = self.run / "plate_layout.csv"
+        setup = self.run / "plate_setup.xlsx"
+        layout.write_text("normalized fixture")
+        files = {layout: "plateLayoutSHA256", setup: "plateSetupSHA256"}
+        data = {"schema": 1, "run": self.run.name,
+                "groups": [{"id": "1", "status": "linked", "strainID": "sAQM001"}],
+                **{key: sha256(path.read_bytes()).hexdigest() for path, key in files.items()}}
+        (self.run / "strain_associations.json").write_text(json.dumps(data))
+        self.assertEqual(self.record("strain_associations")["strainAssociations"], data)
+        for path in files:
+            with self.subTest(path=path.name):
+                before = path.read_bytes()
+                path.write_bytes(b"updated")
+                with self.assertRaisesRegex(RecordEditError, "Plate Setup changed"):
+                    self.record("strain_associations")
+                path.write_bytes(before)
 
     def test_review_rejects_unconfirmed_and_stale_manifest_saves(self):
         original = self.note.read_text()

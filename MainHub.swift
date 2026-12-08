@@ -1306,7 +1306,8 @@ private struct DesktopWorkspace: View {
             EmptyView()
         case .recordCompletion:
             ExperimentRecordCompletionWorkspace(catalogRevision: catalogRevision, load: editor.recordCompletion,
-                                                send: editor.experimentRecord).id(editor.workspace)
+                                                send: editor.experimentRecord,
+                                                openLibraryRecord: openLibraryRecord).id(editor.workspace)
         case .process:
             ProcessingWorkspace(workspace: editor.workspace, run: editor.run,
                                 configured: lifecycle?.hasConfig == true,

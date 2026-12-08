@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 from hashlib import sha256
+import json
 from uuid import uuid4
 
 from functions.experiment_records.interactive_fit_evidence import (
@@ -163,8 +164,26 @@ class RecordSession:
             "sources": sources, "sourceError": source_error,
         }
 
+    def strain_associations(self, run_path):
+        if run_path.resolve().parent != self.root:
+            raise RecordEditError("Select a run from this workspace.")
+        path = run_path / "strain_associations.json"
+        if not path.is_file():
+            return None
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if document.get("schema") != 1 or document.get("run") != run_path.name:
+            raise RecordEditError("The strain associations belong to a different run or format.")
+        for filename, digest_key in (("plate_layout.csv", "plateLayoutSHA256"),
+                                     ("plate_setup.xlsx", "plateSetupSHA256")):
+            source = run_path / filename
+            if not source.is_file() or sha256(source.read_bytes()).hexdigest() != document.get(digest_key):
+                raise RecordEditError("Plate Setup changed after strain review. Recheck the wells before using these links.")
+        return document
+
     def handle(self, run_path, request):
         action = request["action"]
+        if action == "strain_associations":
+            return {"strainAssociations": self.strain_associations(run_path)}
         if action == "load":
             return {"document": self._document(run_path)}
 

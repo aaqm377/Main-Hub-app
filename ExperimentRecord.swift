@@ -92,6 +92,7 @@ struct ExperimentRecordReply: Decodable {
     let review: ExperimentRecordReview?
     let message: String?
     let html: String?
+    let strainAssociations: RecordStrainAssociations?
 }
 
 private enum RecordPage: String, CaseIterable {

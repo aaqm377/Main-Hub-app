@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.27.2** | **45** | Signed bundle and host-only strain handling verified. |
-| Main Hub Check | **0.27.2** | **44** | Signed bundle and host-only strain handling verified. |
+| Main Hub | **0.28.0** | **47** | Signed bundle and packaged strain associations reader verified. |
+| Main Hub Check | **0.28.0** | **46** | Signed bundle with Record Completion strain associations. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-08 | **0.28.0** | Minor | Record Completion shows condition-to-strain links, wells, and review notes. Confirmed strain links open the corresponding Library record. | Signed builds 46–47 and 50 automated tests passed. Verified the packaged reader and the layout and workbook change checks. |
 | 2026-12-08 | **0.27.2** | Patch | Strain Catalog recognizes an explicit `none` in Plasmid(s) as a host-only strain. | Signed builds 44–45 and 49 automated tests passed. Verified host-only records and saved strain links against the local catalog. |
 | 2026-12-07 | **0.27.1** | Patch | New Record date fields accept typed or pasted ISO dates and retain an optional calendar button. | Signed builds 42–43 and 48 automated tests passed. AppKit verified the editable field and calendar button. New Record saves valid and blank dates and rejects impossible dates. |
 | 2026-12-07 | **0.27.0** | Minor | Library Hub supports `pAQMXXXE` external plasmids and `sAQMXXXU` unsaved strains. Unsaved strains use blank freezer locations and stay outside freezer-sheet sync. | Signed builds 40–41 and 48 automated tests passed. The packaged Main Hub Check Library passed 25 tests. [Association workflow](https://github.com/aaqm377/experiments/commit/3c8e8fa) |
