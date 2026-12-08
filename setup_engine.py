@@ -34,8 +34,8 @@ from setup_strains import ASSOCIATIONS_FILE, SetupStrains, groups_for, read_setu
 
 MG1655_WT_PRESET = {
     "condition": "MG1655 WT", "reporter": "", "selection": "none",
-    "parameter_1": "IPTG", "parameter_1_value": "0", "parameter_1_units": "µM",
-    "parameter_2": "660nm Light", "parameter_2_value": "0", "parameter_2_units": "%",
+    "parameter_1": "", "parameter_1_value": "", "parameter_1_units": "",
+    "parameter_2": "", "parameter_2_value": "", "parameter_2_units": "",
     "control": "negative", "reference": "fold",
 }
 

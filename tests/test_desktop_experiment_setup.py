@@ -43,16 +43,20 @@ class DesktopExperimentSetupTests(unittest.TestCase):
         returned = self.setup("select_wells", wells=["A1", "A2"])["wellValues"]
         self.assertEqual({field: returned[field] for field in choices}, choices)
 
-    def test_mg1655_wt_preset_applies_negative_control_and_retains_replicates(self):
+    def test_mg1655_wt_preset_clears_parameters_and_retains_replicates(self):
         self.create_draft()
-        self.setup("edit_wells", wells=["A1"], values={"reporter": "Previous reporter", "replicate": "2"})
+        self.setup("edit_wells", wells=["A1"], values={
+            "reporter": "Previous reporter", "replicate": "2",
+            "parameter_1": "IPTG", "parameter_1_value": "0", "parameter_1_units": "µM",
+            "parameter_2": "660nm Light", "parameter_2_value": "0", "parameter_2_units": "%",
+        })
         self.setup("edit_wells", wells=["A2"], values={"replicate": "3"})
         self.setup("edit_wells", wells=["A1", "A2"], preset="mg1655_wt")
         for well, replicate in (("A1", "2"), ("A2", "3")):
             self.assertEqual(self.setup("select_wells", wells=[well])["wellValues"], {
                 "condition": "MG1655 WT", "reporter": "", "selection": "none",
-                "parameter_1": "IPTG", "parameter_1_value": "0", "parameter_1_units": "µM",
-                "parameter_2": "660nm Light", "parameter_2_value": "0", "parameter_2_units": "%",
+                "parameter_1": "", "parameter_1_value": "", "parameter_1_units": "",
+                "parameter_2": "", "parameter_2_value": "", "parameter_2_units": "",
                 "control": "negative", "reference": "fold", "replicate": replicate,
             })
 

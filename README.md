@@ -113,8 +113,8 @@ the table available for reference in **Plate layout**, where **Selection**,
 **Control**, and **Reference** use the original setup dropdown choices.
 
 Under **Plate layout → Well Values → Preset**, choose **MG1655 WT** and apply
-it to the selected wells. This fills the negative control and fold-reference
-settings with 0 µM IPTG and 0% 660nm Light, and keeps each well's replicate.
+it to the selected wells. This sets the negative control and fold reference,
+clears both parameter names, values, and units, and keeps each well's replicate.
 
 In **Strain associations**, enter a host and choose the condition and reporter
 plasmids for each pair of well labels. **Verify** finds Library strains with
