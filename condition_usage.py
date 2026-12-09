@@ -25,7 +25,7 @@ def _condition_row(group):
 def _plasmids(group, document, membership, records):
     roles_by_id = {}
     assignment = group.get("assignment") or document.get("setupAssignments", {}).get(pair_id(group["condition"]), {})
-    has_saved_roles = assignment.get("strainID") == group["strainID"]
+    has_saved_roles = assignment.get("strainID") == group["strainID"] and not assignment.get("direct")
     if has_saved_roles:
         for role in ROLES:
             for code in assignment.get(role + "Plasmids", []):
@@ -121,7 +121,7 @@ class ConditionUsage:
                 return self.strains.handle(action, fields, path.name)
             selection = action.get("strainSelection") or {}
             if not (selection.get("strainID") or selection.get("noStrain")):
-                raise ValueError("Select a verified strain or mark this condition No strain before saving.")
+                raise ValueError("Choose a strain or mark this condition No strain before saving.")
             checked = self.strains.choices({identifier: fields}, {identifier: selection})
             if request["revision"] != association_revision(path):
                 raise ValueError("The saved conditions changed. Refresh Conditions and try again.")

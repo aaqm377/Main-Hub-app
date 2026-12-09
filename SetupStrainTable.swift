@@ -8,6 +8,7 @@ struct SetupStrainSelection: Codable, Equatable {
     var reporterNone: Bool?
     var strainID: String?
     var noStrain: Bool?
+    var direct: Bool?
 }
 
 struct SetupStrainGroup: Decodable, Identifiable {
@@ -39,6 +40,15 @@ struct SetupStrainMatch: Decodable, Identifiable {
     let location: String
 }
 
+struct SetupLibraryStrain: Decodable, Identifiable {
+    let id: String
+    let host: String
+    let location: String
+    let plasmids: String
+    let notes: String
+    let search: String
+}
+
 struct SetupStrainTable: View {
     private enum Role: String {
         case condition, reporter
@@ -62,6 +72,7 @@ struct SetupStrainTable: View {
     @State private var busy: String?
     @State private var add: AddRequest?
     @State private var create: SetupStrainGroup?
+    @State private var chooser: SetupStrainGroup?
     @State private var catalogError: String?
 
     var body: some View {
@@ -73,7 +84,7 @@ struct SetupStrainTable: View {
             if groups.isEmpty {
                 Text("Assign a condition or reporter to a well to start.").foregroundStyle(.secondary)
             } else {
-                Text("Verify uses the host and complete plasmid set. A confirmed strain applies to all wells in the row.")
+                Text("Choose a known strain from the Library, or verify by host and plasmids. The match applies to all wells in the row.")
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
@@ -129,6 +140,15 @@ struct SetupStrainTable: View {
                 }
             }
         }
+        .sheet(item: $chooser) { group in
+            SetupStrainChooser(load: {
+                try await send(SetupRequest(action: "strain_directory", strainGroup: group.id)).strainDirectory ?? []
+            }) { strain in
+                selections[group.id] = SetupStrainSelection(host: strain.host, strainID: strain.id, direct: true)
+                matches[group.id] = nil
+                notices[group.id] = nil
+            }
+        }
         .confirmationDialog("Create an unsaved Library strain?", isPresented: Binding(
             get: { create != nil }, set: { if !$0 { create = nil } }), presenting: create) { group in
                 Button("Create Strain") {
@@ -152,6 +172,7 @@ struct SetupStrainTable: View {
         update(&choice)
         choice.strainID = nil
         choice.noStrain = nil
+        choice.direct = nil
         selections[group.id] = choice
         matches[group.id] = nil
         notices[group.id] = nil
@@ -189,6 +210,9 @@ struct SetupStrainTable: View {
         return VStack(alignment: .leading, spacing: 5) {
             if let strain = saved.strainID {
                 Label(strain, systemImage: "checkmark.circle").foregroundStyle(.green)
+                if saved.direct == true {
+                    Text("Selected from Library").font(.caption).foregroundStyle(.secondary)
+                }
             } else if saved.noStrain == true {
                 Text("No strain").foregroundStyle(.secondary)
             } else if let options = matches[group.id] {
@@ -201,6 +225,7 @@ struct SetupStrainTable: View {
                             var choice = current(group)
                             choice.strainID = match.id
                             choice.noStrain = nil
+                            choice.direct = nil
                             selections[group.id] = choice
                             matches[group.id] = nil
                         } label: {
@@ -212,6 +237,7 @@ struct SetupStrainTable: View {
                 Text("Previously linked · " + previous.joined(separator: ", "))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Button("Choose Strain…") { chooser = group }
             HStack {
                 Button("Verify") { Task { await run(group, action: "strain_verify") } }
                 Button(saved.noStrain == true ? "Clear" : "No strain") {
@@ -221,6 +247,7 @@ struct SetupStrainTable: View {
                         var choice = saved
                         choice.strainID = nil
                         choice.noStrain = true
+                        choice.direct = nil
                         selections[group.id] = choice
                         matches[group.id] = nil
                         notices[group.id] = nil
@@ -245,10 +272,74 @@ struct SetupStrainTable: View {
             var updated = selection
             updated.strainID = result.createdLibraryID
             updated.noStrain = nil
+            updated.direct = nil
             selections[group.id] = updated
             matches[group.id] = result.strainMatches
         } catch {
             notices[group.id] = error.localizedDescription
+        }
+    }
+}
+
+private struct SetupStrainChooser: View {
+    let load: () async throws -> [SetupLibraryStrain]
+    let choose: (SetupLibraryStrain) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var searchFocused: Bool
+    @State private var strains: [SetupLibraryStrain]?
+    @State private var query = ""
+    @State private var selection: String?
+    @State private var error: String?
+
+    var body: some View {
+        let visible = strains?.filter { matchesLibrarySearch(query, in: $0.search) } ?? []
+        let selected = visible.first { $0.id == selection }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Choose Strain").font(.headline).accessibilityAddTraits(.isHeader)
+            TextField("Search by strain ID, host, plasmid, or freezer location", text: $query)
+                .textFieldStyle(.roundedBorder).focused($searchFocused)
+            if let error {
+                Text(error).foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if strains == nil {
+                ProgressView("Loading strains…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if visible.isEmpty {
+                ContentUnavailableView("No matching strains", systemImage: "magnifyingglass")
+            } else {
+                List(visible, selection: $selection) { strain in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text([strain.id, strain.host, strain.location].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.callout.weight(.semibold))
+                        if !strain.plasmids.isEmpty { Text(strain.plasmids).font(.callout) }
+                        if !strain.notes.isEmpty {
+                            Text(strain.notes).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }.padding(.vertical, 4).tag(strain.id)
+                }.listStyle(.inset)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Choose") {
+                    guard let selected else { return }
+                    choose(selected)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(selected == nil)
+            }
+        }
+        .padding(18)
+        .frame(width: 560, height: 430)
+        .task {
+            searchFocused = true
+            do {
+                strains = try await load()
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
         }
     }
 }

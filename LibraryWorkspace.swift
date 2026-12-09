@@ -52,6 +52,11 @@ struct LibraryReply: Decodable {
     let reactionCatalog: ReactionCatalog?
 }
 
+func matchesLibrarySearch(_ query: String, in haystack: String) -> Bool {
+    query.split { $0 == ";" || $0.isWhitespace }
+        .allSatisfy { haystack.localizedCaseInsensitiveContains($0) }
+}
+
 struct LibraryItem: Decodable, Identifiable {
     let id: String
     let code: String
@@ -64,8 +69,7 @@ struct LibraryItem: Decodable, Identifiable {
 
     func matches(_ query: String) -> Bool {
         let haystack = [code, displayTitle ?? title, search].joined(separator: " ")
-        return query.split { $0 == ";" || $0.isWhitespace }
-            .allSatisfy { haystack.localizedCaseInsensitiveContains($0) }
+        return matchesLibrarySearch(query, in: haystack)
     }
 }
 

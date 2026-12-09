@@ -86,6 +86,7 @@ struct SetupReply: Decodable {
     var strainSelections: [String: SetupStrainSelection]?
     var strainPlasmids: [SetupStrainPlasmid]?
     var strainMatches: [SetupStrainMatch]?
+    var strainDirectory: [SetupLibraryStrain]?
     var createdLibraryID: String?
 }
 

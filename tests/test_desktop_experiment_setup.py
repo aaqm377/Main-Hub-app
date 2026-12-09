@@ -258,6 +258,42 @@ class DesktopExperimentSetupTests(unittest.TestCase):
         self.assertIn(name, clones[0]["evidence"])
         self.assertEqual(record.strain_associations(path)["groups"], groups)
 
+    def test_choose_library_strain_without_entering_plasmid_roles(self):
+        _, yaml = self.create_draft()
+        configured = self.setup("edit_wells", wells=["A1"], values={"condition": "Example", "reporter": "Reporter"})
+        self.setup("edit_wells", wells=["A2"], values={"condition": "Another condition"})
+        key = configured["strainGroups"][0]["id"]
+        self.setup("strain_add_plasmid", strainGroup=key,
+                   values={"Plasmid Code": "pAQM001E", "Plasmid Name": "Fixture Plasmid"})
+        library = self.session.strains.library
+        library.handle({"action": "create_table", "kind": "strain", "revision": library.handle({"action": "catalog"})["revision"],
+                        "fields": {"Strain Code": "sAQM001", "Host Strain": "MG1655", "Plasmid(s)": "pAQM001E",
+                                   "Box": "1", "Position": "8", "Notes": "Special control"}})
+        candidate, = self.setup("strain_directory", strainGroup=key)["strainDirectory"]
+        self.assertEqual((candidate["id"], candidate["host"], candidate["location"]),
+                         ("sAQM001", "MG1655", "Box 1 · Position 8"))
+        self.assertIn("(pAQM001E) Fixture Plasmid", candidate["plasmids"])
+        self.assertIn("Special control", candidate["search"])
+
+        with self.assertRaisesRegex(ValueError, "Enter the host strain"):
+            self.setup("preview", yaml=yaml, strainSelections={key: {"strainID": candidate["id"]}})
+        with self.assertRaisesRegex(ValueError, "no longer in the Library"):
+            self.setup("preview", yaml=yaml, strainSelections={key: {"strainID": "sAQM999", "direct": True}})
+        selected = {"strainID": candidate["id"], "direct": True}
+        review = self.setup("preview", yaml=yaml, strainSelections={key: selected})
+        path = Path(self.setup("save", token=review["token"], confirmed=True)["saved"])
+        usage = ConditionUsage(RecordSession(self.workspace), library)
+        results = usage.conditions(path)
+        linked, pending = results["rows"]
+        self.assertEqual(linked["strain"]["code"], candidate["id"])
+        self.assertEqual(linked["plasmids"], [{"id": "paqm001e", "name": "(pAQM001E) Fixture Plasmid",
+                                             "roles": [], "available": True}])
+        usage.match_condition(path, {"revision": results["reviewRevision"], "conditionID": pending["id"],
+                                     "strainSetup": {"action": "strain_save", "strainSelection": selected}})
+        reviewed = usage.conditions(path)["rows"]
+        self.assertEqual([group["strain"]["code"] for group in reviewed], [candidate["id"]] * 2)
+        self.assertEqual([group["plasmids"] for group in reviewed], [linked["plasmids"]] * 2)
+
     def test_standalone_yaml_and_processing_preflight(self):
         name, yaml = self.create_draft()
         preview = self.setup("preview", yaml=yaml)

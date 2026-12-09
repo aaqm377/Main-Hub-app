@@ -119,7 +119,8 @@ clears both parameter names, values, and units, and keeps each well's replicate.
 In **Strain associations**, enter a host and choose the condition and reporter
 plasmids for each pair of well labels. **Verify** finds Library strains with
 that host and the complete set of selected plasmids. Select the correct strain
-by ID and freezer location. Use **Add Plasmid…** for a reviewed external
+by ID and freezer location. **Choose Strain…** searches the Library and links
+the selected strain directly. Use **Add Plasmid…** for a reviewed external
 plasmid or **Create Strain…** to register an unsaved strain when there is no
 match. Save the setup to record the strain links.
 The same matcher is available when editing or cloning a saved setup. Reviewed

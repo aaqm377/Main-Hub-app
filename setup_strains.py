@@ -11,7 +11,7 @@ import re
 from tempfile import NamedTemporaryFile
 
 from library_catalog import catalog_id
-from library_engine import LibrarySession
+from library_engine import LibrarySession, catalog_display_values
 
 
 ASSOCIATIONS_FILE = "strain_associations.json"
@@ -54,6 +54,12 @@ def _membership(records, links):
     return membership
 
 
+def _strain_location(strain):
+    fields = strain["fields"]
+    location = " · ".join(f"{field} {fields[field]}" for field in ("Box", "Position") if fields.get(field))
+    return location or ("Unsaved strain" if strain["id"].endswith("U") else "Location not recorded")
+
+
 class SetupStrains:
     def __init__(self, workspace, library=None):
         self.library = library or LibrarySession(workspace)
@@ -63,6 +69,22 @@ class SetupStrains:
             records, *_ = self.library.graph(state)
         plasmids = [{"id": row["id"], "name": row["title"]} for row in records.values() if row["kind"] == "plasmid"]
         return sorted(plasmids, key=lambda row: row["id"].casefold())
+
+    def strain_directory(self):
+        with self.library.storage() as (_, _, state):
+            records, links, issues, *_ = self.library.graph(state)
+        displayed = catalog_display_values(records, links, issues)
+        directory = []
+        for key, record in sorted(records.items()):
+            if record["kind"] != "strain":
+                continue
+            code, fields = record["id"], record["fields"]
+            plasmids = displayed.get(key, {}).get("Plasmid(s)", fields.get("Plasmid(s)", ""))
+            location = _strain_location(record)
+            directory.append({"id": code, "host": fields.get("Host Strain", ""), "plasmids": plasmids,
+                              "location": location, "notes": fields.get("Notes", ""),
+                              "search": " ".join((code, location, plasmids, *fields.values()))})
+        return directory
 
     @staticmethod
     def _inputs(group, selection, records):
@@ -86,9 +108,7 @@ class SetupStrains:
     def _matches(self, group, selection, records, links, issues):
         host, plasmids = self._inputs(group, selection, records)
         membership = _membership(records, links)
-        return [{"id": strain["id"], "location": " · ".join(
-                    f"{name} {strain['fields'][name]}" for name in ("Box", "Position") if strain["fields"].get(name))
-                    or ("Unsaved strain" if key.endswith("u") else "Location not recorded")}
+        return [{"id": strain["id"], "location": _strain_location(strain)}
                 for key, strain in sorted(records.items())
                 if strain["kind"] == "strain"
                 and _host(strain["fields"].get("Host Strain", "")) == _host(host)
@@ -104,6 +124,8 @@ class SetupStrains:
         action = request["action"]
         if action == "strain_catalog":
             return {"strainPlasmids": self.catalog()}
+        if action == "strain_directory":
+            return {"strainDirectory": self.strain_directory()}
         selection = request.get("strainSelection") or {}
         if action == "strain_verify":
             return {"strainMatches": self.verify(group, selection)}
@@ -126,6 +148,13 @@ class SetupStrains:
                     saved[key] = {"noStrain": True}
                     continue
                 if strain := selection.get("strainID"):
+                    if selection.get("direct") is True:
+                        record = records.get(catalog_id(strain).casefold())
+                        if record is None or record["kind"] != "strain":
+                            raise ValueError(f"{strain} is no longer in the Library. Choose another strain.")
+                        saved[key] = {"strainID": record["id"], "direct": True,
+                                      "host": record["fields"].get("Host Strain", "")}
+                        continue
                     matches = self._matches(groups[key], selection, records, links, issues)
                     if strain not in {match["id"] for match in matches}:
                         raise ValueError(f"{strain} no longer matches the selected host and plasmids. Verify again.")
@@ -281,7 +310,9 @@ def write_associations(run_path, assignments, *, snapshot=None, changed=()):
         choice = assignments.get(key, {})
         group["id"] = str(next_id)
         next_id += 1
-        groups.append(_association_group(group, choice, "Verified during Plate Layout setup." if choice else ""))
+        evidence = "Selected from the Library during Plate Layout setup." if choice.get("direct") else (
+            "Verified during Plate Layout setup." if choice else "")
+        groups.append(_association_group(group, choice, evidence))
     document = {**previous, "groups": groups, "setupAssignments": assignments}
     if previous.get("run") != run_path.name:
         document.pop("reviewSource", None)
@@ -311,5 +342,6 @@ def association_revision(run_path):
 
 
 def review_association_group(group, choice):
-    return {**_association_group(group, choice, "Reviewed in Experiment Record."),
+    evidence = "Selected from the Library in Experiment Record." if choice.get("direct") else "Reviewed in Experiment Record."
+    return {**_association_group(group, choice, evidence),
             "reviewStatus": "Reviewed in Experiment Record"}
