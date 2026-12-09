@@ -201,9 +201,11 @@ sequence or reverse complement. **Annotate**
 saves the selected region with a name and a direction. Directional annotations
 have an arrowhead at the 3′ end. **Translate** shows the selected strand and
 reading frame using the standard genetic code. Its annotation button saves the
-complete translated codons. Both kinds of annotations are stored in the
-workspace Library database and appear in **Sequence**, **Map**, and
-**Features**. On circular records,
+complete translated codons. **Sequence** shows the amino acid letters aligned
+to their codons, and **Features** shows the protein sequence. Right-click an
+annotation to copy its DNA or available translation, rename it, or delete it.
+Annotations and edits are stored in the workspace Library database. The
+original GenBank file is preserved. On circular records,
 **Region → Set Origin to Selection Start** rotates the map and sequence within
 the viewer. **Reset Origin** restores the original coordinates.
 

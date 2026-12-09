@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from condition_usage import ConditionUsage
 from functions.main_hub.integrated_setup import CONTROL_OPTIONS, REFERENCE_OPTIONS, SELECTION_OPTIONS
+from library_engine import LibrarySession
 from processing_engine import ProcessingSession
 from record_engine import RecordSession
 from setup_engine import SetupSession
@@ -23,6 +24,7 @@ class DesktopExperimentSetupTests(unittest.TestCase):
         functions = Path(os.environ["MAIN_HUB_EXPERIMENTS"]) / "functions"
         (self.workspace / "functions").symlink_to(functions, target_is_directory=True)
         self.session = SetupSession(self.workspace)
+        self.session.strains.library = LibrarySession(self.workspace, maps=lambda: ())
 
     def setup(self, action, **values):
         return self.session.handle({"action": action, **values})

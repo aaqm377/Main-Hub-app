@@ -18,6 +18,7 @@ struct GenBankCircularMap: View {
     let selectCut: (Int) -> Void
     let resizeRegion: (GenBankRegion) -> Void
     let showSequence: () -> Void
+    let annotationMenu: (GenBankRecord.Feature) -> GenBankFeatureMenu
     @State private var rotation: CGFloat = 0
     @GestureState private var rotationDelta: CGFloat = 0
     @State private var resize: GenBankSelectionResize?
@@ -266,7 +267,10 @@ struct GenBankCircularMap: View {
         .accessibilityLabel(feature.label)
         .accessibilityValue(featureCoordinates(feature))
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .contextMenu { Button("Show in Sequence") { selectFeature(feature); showSequence() } }
+        .contextMenu {
+            Button("Show in Sequence") { selectFeature(feature); showSequence() }
+            annotationMenu(feature)
+        }
         .zIndex(selected ? 2 : 1)
     }
 

@@ -14,6 +14,7 @@ struct GenBankSequencePane: View {
     let sequenceJump: Int?
     let saveTranslation: (GenBankTranslationInput) async throws -> Int
     let saveAnnotation: (GenBankAnnotationInput) async throws -> Int
+    let annotationMenu: (GenBankRecord.Feature) -> GenBankFeatureMenu
     @State private var showComplement = true
     @State private var showTranslation = false
     @State private var showAnnotation = false
@@ -435,18 +436,21 @@ struct GenBankSequencePane: View {
         let strand: Int
         let arrow: Int
         let overhangBases: [Int: UInt8]
+        let residues: [Int: UInt8]
 
         func clipped(to visible: Range<Int>) -> Track {
             let direction = (arrow > 0 && visible.upperBound == span.upperBound)
                 || (arrow < 0 && visible.lowerBound == span.lowerBound) ? arrow : 0
-            return Track(feature: feature, span: visible, strand: strand, arrow: direction, overhangBases: overhangBases)
+            return Track(feature: feature, span: visible, strand: strand, arrow: direction,
+                         overhangBases: overhangBases, residues: residues)
         }
     }
 
     private func annotationTracks() -> [Track] {
         record.features.filter { $0.type != "source" && ($0.isPrimer ? showPrimers : showAnnotations) }
-            .flatMap { feature in
-                feature.segments.enumerated().flatMap { index, segment -> [Track] in
+            .flatMap { feature -> [Track] in
+                let residues = feature.residues(in: sequence)
+                return feature.segments.enumerated().flatMap { index, segment -> [Track] in
                     guard segment.end > segment.start else { return [] }
                     let strand = segment.strand ?? 0
                     let reverse = strand == -1
@@ -462,7 +466,7 @@ struct GenBankSequencePane: View {
                     return parts.enumerated().map { piece, span in
                         let arrow = piece == (reverse ? 0 : parts.count - 1) ? feature.tipDirection(for: index) : 0
                         return Track(feature: feature, span: span, strand: strand, arrow: arrow,
-                                     overhangBases: aligned)
+                                     overhangBases: aligned, residues: residues)
                     }
                 }
             }
@@ -482,7 +486,7 @@ struct GenBankSequencePane: View {
     }
 
     private func trackRow(_ lane: [Track], start: Int, count: Int, primer: Bool) -> some View {
-        let height: Double = primer ? 35 : 19
+        let height: Double = primer || lane.contains(where: { !$0.residues.isEmpty }) ? 35 : 19
         return ZStack(alignment: .topLeading) {
             ForEach(lane.indices, id: \.self) { index in
                 let part = lane[index]
@@ -500,36 +504,53 @@ struct GenBankSequencePane: View {
         let shape = GenBankFeatureBar(direction: part.arrow)
         let overhang = part.feature.primerOverhang
         let coordinatesLabel = record.coordinates(for: part.feature, origin: origin)
+        let letters = part.span.compactMap { part.residues[coordinates.sourceIndex($0)] }
+        let aminoAcids = letters.isEmpty ? nil : "Amino acids · " + String(decoding: letters, as: UTF8.self)
         let help = [part.feature.label, coordinatesLabel,
-                    overhang.map { "5′ overhang · " + $0 }].compactMap { $0 }.joined(separator: "\n")
+                    overhang.map { "5′ overhang · " + $0 }, aminoAcids].compactMap { $0 }.joined(separator: "\n")
         let tint = part.feature.tint
         return Button {
             region = record.selectionRegion(for: part.feature)
             warning = ""
             selectedFeature = part.feature.id
         } label: {
-            ZStack(alignment: .topLeading) {
-                shape.fill(tint.opacity(active ? 0.42 : 0.18))
-                if primer {
-                    primerBases(part, rowStart: rowStart).clipShape(shape)
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack(alignment: .topLeading) {
+                    shape.fill(tint.opacity(active ? 0.42 : 0.18))
+                    if primer {
+                        primerBases(part, rowStart: rowStart).clipShape(shape)
+                    }
+                    trackLabel(part, rowStart: rowStart, primer: primer)
+                    shape.stroke(tint.opacity(active ? 1 : 0.5), lineWidth: 1).allowsHitTesting(false)
+                }.frame(width: width, height: primer ? 34 : 18)
+                if !primer && !part.residues.isEmpty {
+                    residueTrack(part, rowStart: rowStart)
+                        .frame(width: width, height: 16)
                 }
-                trackLabel(part, rowStart: rowStart, primer: primer)
-                shape.stroke(tint.opacity(active ? 1 : 0.5), lineWidth: 1).allowsHitTesting(false)
             }
-            .frame(width: width, height: primer ? 34 : 18)
-            .contentShape(shape)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(part.feature.label)
         .accessibilityValue(help)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .contextMenu {
-            if let overhang {
-                Text("5′ overhang · " + overhang)
-                Button("Copy Overhang") { GenBankCopySelection.copy(Array(overhang.utf8)) }
+        .contextMenu { annotationMenu(part.feature) }
+    }
+
+    private func residueTrack(_ part: Track, rowStart: Int) -> some View {
+        let left = x(part.span.lowerBound - rowStart)
+        return Canvas { context, _ in
+            for displayIndex in part.span {
+                guard let residue = part.residues[coordinates.sourceIndex(displayIndex)] else { continue }
+                let at = x(displayIndex - rowStart) - left + baseWidth / 2
+                context.draw(Text(String(decoding: [residue], as: UTF8.self))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced)),
+                             at: CGPoint(x: at, y: 8))
             }
         }
+        .background(part.feature.tint.opacity(0.10))
+        .accessibilityHidden(true)
     }
 
     private func trackLabel(_ part: Track, rowStart: Int, primer: Bool) -> some View {
@@ -670,9 +691,7 @@ private struct GenBankTranslationView: View {
                 .font(.caption).foregroundStyle(.secondary)
             ScrollView {
                 Text(result.aminoAcids.isEmpty ? "The selected frame has no complete codon."
-                     : result.aminoAcids.enumerated().map { index, letter in
-                         index > 0 && index.isMultiple(of: 10) ? " " + String(letter) : String(letter)
-                     }.joined())
+                     : GenBankSequenceData.groupedTranslation(result.aminoAcids))
                     .font(.system(.body, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.frame(minHeight: 45, maxHeight: 160)
@@ -681,8 +700,7 @@ private struct GenBankTranslationView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Copy Translation") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(result.aminoAcids, forType: .string)
+                    GenBankCopySelection.copy(result.aminoAcids)
                 }.disabled(result.aminoAcids.isEmpty)
             }
             Divider()

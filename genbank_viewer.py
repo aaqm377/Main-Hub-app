@@ -78,14 +78,20 @@ def _feature_payload(feature, index, length, records):
     parts = location.parts if location is not None else ()
     spans = [_location_segment(part, length) for part in parts]
     is_primer = feature.type.casefold() in PRIMER_FEATURE_TYPES
-    return {
-        "id": index, "type": feature.type, "label": label, "qualifiers": qualifiers,
+    return annotation_payload(index, {
+        "type": feature.type, "label": label, "qualifiers": qualifiers,
         "location": str(location) if location is not None else None,
         # Draw only placements whose full location can be resolved on this record.
         "segments": spans if all(span is not None for span in spans) else [],
         "isPrimer": is_primer,
         "oligo": _annotation_oligo(qualifiers, records) if is_primer else None,
-    }
+    })
+
+
+def annotation_payload(identifier, feature):
+    identity = {key: value for key, value in feature.items() if key != "oligo"}
+    key = sha256(json.dumps([identifier, identity], sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return {"id": identifier, **feature, "annotationKey": key}
 
 
 def _sequence_key(source, index, sequence, bases):
@@ -140,12 +146,17 @@ def current_sequence(path, sequence_key):
     return record
 
 
+def annotation_name(value):
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > 120 or any(character in name for character in "\r\n"):
+        raise ValueError("Enter an annotation name of 1 to 120 characters on one line.")
+    return name
+
+
 def _annotation_region(record, selection):
     length = len(record["sequence"])
     circular = (record["topology"] or "").lower() == "circular"
-    name = str(selection.get("name", "")).strip()
-    if not name or len(name) > 120 or any(character in name for character in "\r\n"):
-        raise ValueError("Enter an annotation name of 1 to 120 characters on one line.")
+    name = annotation_name(selection.get("name"))
     start, count = selection.get("start"), selection.get("count")
     if (type(start) is not int or type(count) is not int or not 0 <= start < length
             or not 1 <= count <= length or (not circular and start + count > length)):
@@ -204,8 +215,8 @@ def translation_annotation(record, selection):
     return {
         "type": "translation", "label": name, "location": None, "isPrimer": False, "oligo": None,
         "segments": _annotation_segments(coding_start, coding_count, length, direction),
-        "qualifiers": {"translation": [str(Seq(resolved).translate(table=1))],
-                                             "reading_frame": [str(frame + 1)], "transl_table": ["1"]},
+        "qualifiers": {"translation": [str(Seq(resolved).translate(table=1))], "reading_frame": [str(frame + 1)],
+                       "transl_table": ["1"], "translation_strand": [str(strand)]},
     }
 
 

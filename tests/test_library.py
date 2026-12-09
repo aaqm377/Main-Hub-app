@@ -204,6 +204,7 @@ class LibraryTests(unittest.TestCase):
             {"start": 0, "end": 4, "strand": -1}, {"start": 22, "end": 24, "strand": -1},
         ])
         self.assertEqual(saved["qualifiers"]["translation"], ["TY"])
+        self.assertEqual(saved["qualifiers"]["translation_strand"], ["-1"])
         self.assertEqual(self.call("genbank_save_translation", **request)["genbankFeature"], saved)
         undirected = self.call("genbank_save_translation", **{
             **request, "translation": {**draft, "name": "Undirected translation", "direction": 0},
@@ -237,6 +238,61 @@ class LibraryTests(unittest.TestCase):
         source.write_bytes(original.replace(b"acgtacgtac", b"gcgtacgtac", 1))
         with self.assertRaisesRegex(ValueError, "has changed"):
             self.call("genbank_save_translation", **request)
+
+    def test_genbank_edits_saved_and_imported_annotations_without_rewriting_source(self):
+        source = self.workspace / "annotation-edits.gb"
+        source.write_text(
+            "LOCUS       TEST                       9 bp    DNA     linear   SYN 21-NOV-2026\n"
+            "DEFINITION  Synthetic viewer fixture.\n"
+            "ACCESSION   VIEW02\n"
+            "FEATURES             Location/Qualifiers\n"
+            "     CDS             1..9\n"
+            '                     /label="Imported coding feature"\n'
+            '                     /translation="MA"\n'
+            "ORIGIN\n"
+            "        1 atggcttaa\n"
+            "//\n",
+            encoding="utf-8",
+        )
+        original = source.read_bytes()
+        record, = self.call("genbank_document", path=str(source))["genbankDocument"]["records"]
+        imported, = record["features"]
+        request = {"path": str(source), "sequenceKey": record["sequenceKey"]}
+        renamed = self.call("genbank_rename_annotation", **request, annotationID=imported["id"],
+                            annotationKey=imported["annotationKey"], annotationName="  Curated label  ")["genbankFeature"]
+        self.assertEqual(renamed["label"], "Curated label")
+        self.assertEqual(renamed["qualifiers"], imported["qualifiers"])
+        reopened, = self.call("genbank_document", path=str(source))["genbankDocument"]["records"]
+        self.assertEqual(reopened["features"], [renamed])
+        self.call("genbank_delete_annotation", **request, annotationID=renamed["id"],
+                  annotationKey=renamed["annotationKey"])
+        with self.assertRaisesRegex(ValueError, "already been deleted"):
+            self.call("genbank_rename_annotation", **request, annotationID=renamed["id"],
+                      annotationKey=renamed["annotationKey"], annotationName="Stale edit")
+        self.assertEqual(source.read_bytes(), original)
+
+        saved = self.call("genbank_save_translation", **request, translation={
+            "name": "Saved translation", "start": 0, "count": 9, "strand": -1, "frame": 0, "direction": 1,
+        })["genbankFeature"]
+        self.assertEqual(saved["qualifiers"]["translation_strand"], ["-1"])
+        self.assertEqual(saved["segments"][0]["strand"], 1)
+        with self.assertRaisesRegex(ValueError, "annotation name"):
+            self.call("genbank_rename_annotation", **request, annotationID=saved["id"],
+                      annotationKey=saved["annotationKey"], annotationName=" ")
+        renamed_saved = self.call("genbank_rename_annotation", **request, annotationID=saved["id"],
+                                  annotationKey=saved["annotationKey"], annotationName="Updated")["genbankFeature"]
+        self.assertEqual(renamed_saved["id"], saved["id"])
+        self.assertEqual(renamed_saved["segments"], saved["segments"])
+        self.assertEqual(renamed_saved["qualifiers"], saved["qualifiers"])
+        with self.assertRaisesRegex(ValueError, "annotation has changed"):
+            self.call("genbank_delete_annotation", **request, annotationID=saved["id"], annotationKey=saved["annotationKey"])
+        reopened, = self.call("genbank_document", path=str(source))["genbankDocument"]["records"]
+        self.assertEqual(reopened["features"], [renamed_saved])
+        self.call("genbank_delete_annotation", **request, annotationID=renamed_saved["id"],
+                  annotationKey=renamed_saved["annotationKey"])
+        reopened, = self.call("genbank_document", path=str(source))["genbankDocument"]["records"]
+        self.assertEqual(reopened["features"], [])
+        self.assertEqual(source.read_bytes(), original)
 
     def test_genbank_restriction_sites_respect_strand_and_topology(self):
         from Bio import SeqIO

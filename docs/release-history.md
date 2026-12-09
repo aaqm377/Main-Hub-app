@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.34.0** | **71** | Installed bundle signature verified. |
-| Main Hub Check | **0.34.0** | **70** | Installed bundle signature, navigation, and strain condition search verified. |
+| Main Hub | **0.35.0** | **73** | Installed bundle signature verified. |
+| Main Hub Check | **0.35.0** | **72** | Installed bundle signature and native Sequence Viewer annotation controls verified. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-09 | **0.35.0** | Minor | Sequence Viewer shows amino acids aligned to codons on translation tracks. Annotation context menus copy DNA or translation and support workspace-local renames and deletion. | Signed builds 72–73 and 58 automated tests passed. Native Check verified the translation track, both clipboard actions, renaming, deletion, and creating a translation annotation. Swift checks covered reverse, legacy, joined, and origin-spanning translations. |
 | 2026-12-09 | **0.34.0** | Minor | Added toolbar Back and Forward for page and linked-record visits. Added row filtering in the Strains catalog’s Experiments tab. | Signed builds 70–71 and 57 automated tests passed. Native Check verified a `660nm` filter, replay of the linked condition, restoration of the filter on Back, and clearing Forward after a new visit. |
 | 2026-12-09 | **0.33.0** | Minor | Added a Library-backed Host dropdown to Plate Layout and showed saved hosts in Experiment Record while strain matches are pending. Expanded the Match Strain sheet to the Run Hub workspace. | Signed builds 68–69 and 57 automated tests passed. Native Check build 67 verified that DH10B persisted from a new setup into Conditions and appeared in the expanded matching form with the footer visible. |
 | 2026-12-09 | **0.32.0** | Minor | Plate Layout and Experiment Record can select an existing Library strain without entering plasmids. | Signed builds 65–66 and 56 automated tests passed. Native Check verified searching by strain ID and saving the selected strain on a condition with empty host and plasmid fields. |

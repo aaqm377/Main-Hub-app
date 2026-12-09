@@ -18,6 +18,9 @@ struct LibraryRequest: Encodable {
     var sequenceKey: String?
     var translation: GenBankTranslationInput?
     var annotation: GenBankAnnotationInput?
+    var annotationID: Int?
+    var annotationKey: String?
+    var annotationName: String?
     var oauthConfiguration: String?
     var googleCredentials: LibraryGoogleCredentials?
     var insertCount: Int?

@@ -212,6 +212,12 @@ struct GenBankSequenceData {
                            trailingBases: (oriented.count - start) % 3)
     }
 
+    static func groupedTranslation(_ aminoAcids: String) -> String {
+        aminoAcids.enumerated().map { index, letter in
+            index > 0 && index.isMultiple(of: 10) ? " " + String(letter) : String(letter)
+        }.joined()
+    }
+
     private static let complements = Dictionary(uniqueKeysWithValues:
         zip("ACGTURYSWKMBDHVN".utf8, "TGCAAYRSWMKVHDBN".utf8))
     private static let codonBases: [UInt8: Int] = [84: 0, 85: 0, 67: 1, 65: 2, 71: 3]

@@ -11,6 +11,7 @@ struct GenBankMap: View {
     @Binding var selection: Int?
     @Binding var region: GenBankRegion?
     let showSequence: () -> Void
+    let annotationMenu: (GenBankRecord.Feature) -> GenBankFeatureMenu
     @State private var zoom = 1.0
     @State private var filter = ""
     @State private var showList = false
@@ -73,7 +74,7 @@ struct GenBankMap: View {
                                            selectFeature: select, selectBase: selectBase,
                                            selectCut: selectDisplayedBase,
                                            resizeRegion: { region = $0; selection = nil },
-                                           showSequence: showSequence)
+                                           showSequence: showSequence, annotationMenu: annotationMenu)
                             .frame(width: width, height: height)
                     } else {
                         ScrollView([.horizontal, .vertical]) {
@@ -112,6 +113,7 @@ struct GenBankMap: View {
                             .accessibilityAddTraits(selection == feature.id ? .isSelected : [])
                             .contextMenu {
                                 Button("Show in Sequence") { select(feature); showSequence() }
+                                annotationMenu(feature)
                             }
                             .id(feature.id)
                         }
@@ -177,7 +179,10 @@ struct GenBankMap: View {
                         .help(feature.label + " · " + record.coordinates(for: feature, origin: origin))
                         .accessibilityLabel(feature.label)
                         .accessibilityValue(record.coordinates(for: feature, origin: origin))
-                        .contextMenu { Button("Show in Sequence") { select(feature); showSequence() } }
+                        .contextMenu {
+                            Button("Show in Sequence") { select(feature); showSequence() }
+                            annotationMenu(feature)
+                        }
                         .zIndex(selection == feature.id ? 1 : 0)
                     }
                 }

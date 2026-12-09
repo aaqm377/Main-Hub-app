@@ -17,7 +17,8 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from functions.main_hub.plasmid_browser import discover_plasmid_maps
 from genbank_viewer import (
-    current_sequence, read_genbank_document, restriction_sites, sequence_annotation, translation_annotation,
+    annotation_name, annotation_payload, current_sequence, read_genbank_document, restriction_sites,
+    sequence_annotation, translation_annotation,
 )
 from library_catalog import (
     CATALOGS, CODE, LEGACY_OLIGO_BINDING, OLIGO_SEQUENCE, OLIGO_SEQUENCE_PARTS, RELATIONSHIPS,
@@ -190,6 +191,85 @@ class LibrarySession:
         database.execute("""CREATE TABLE IF NOT EXISTS sequence_annotations (
             sequence_key TEXT NOT NULL, feature TEXT NOT NULL, PRIMARY KEY (sequence_key, feature)
         )""")
+        database.execute("""CREATE TABLE IF NOT EXISTS sequence_annotation_edits (
+            sequence_key TEXT NOT NULL, annotation_key TEXT NOT NULL, label TEXT,
+            PRIMARY KEY (sequence_key, annotation_key)
+        )""")
+
+    @staticmethod
+    def sequence_features(database, record):
+        key = record["sequenceKey"]
+        edits = dict(database.execute(
+            "SELECT annotation_key, label FROM sequence_annotation_edits WHERE sequence_key = ?", (key,)
+        ))
+        imported = [{**feature, "label": label}
+                    for feature in record["features"]
+                    if (label := edits.get(feature["annotationKey"], feature["label"])) is not None]
+        saved = database.execute(
+            "SELECT rowid, feature FROM sequence_annotations WHERE sequence_key = ? ORDER BY rowid", (key,)
+        )
+        return imported + [annotation_payload(-rowid, json.loads(feature)) for rowid, feature in saved]
+
+    def edit_sequence_feature(self, record, request):
+        identifier = request.get("annotationID")
+        editing_key = request.get("annotationKey")
+        if type(identifier) is not int or not editing_key:
+            raise ValueError("Choose an annotation to edit.")
+        label = (annotation_name(request.get("annotationName"))
+                 if request["action"] == "genbank_rename_annotation" else None)
+        key = record["sequenceKey"]
+        with self.storage(write=True) as (database, _, _):
+            self.prepare_sequence_annotations(database)
+            if identifier >= 0:
+                feature = next((feature for feature in record["features"] if feature["id"] == identifier), None)
+                if not feature or feature["annotationKey"] != editing_key:
+                    raise ValueError("The annotation has changed. Reopen the GenBank file.")
+                edit = database.execute(
+                    "SELECT label FROM sequence_annotation_edits WHERE sequence_key = ? AND annotation_key = ?",
+                    (key, editing_key),
+                ).fetchone()
+                if edit == (None,):
+                    raise ValueError("The annotation has already been deleted. Reopen the GenBank file.")
+                database.execute("""INSERT INTO sequence_annotation_edits VALUES (?, ?, ?)
+                    ON CONFLICT(sequence_key, annotation_key) DO UPDATE SET label = excluded.label""",
+                    (key, editing_key, label))
+                return {"genbankFeature": {**feature, "label": label}} if label is not None else {}
+
+            target = (key, -identifier)
+            current = database.execute(
+                "SELECT feature FROM sequence_annotations WHERE sequence_key = ? AND rowid = ?", target
+            ).fetchone()
+            if not current or annotation_payload(identifier, json.loads(current[0]))["annotationKey"] != editing_key:
+                raise ValueError("The annotation has changed. Reopen the GenBank file.")
+            if label is None:
+                database.execute("DELETE FROM sequence_annotations WHERE sequence_key = ? AND rowid = ?", target)
+                return {}
+            updated = {**json.loads(current[0]), "label": label}
+            try:
+                database.execute("UPDATE sequence_annotations SET feature = ? WHERE sequence_key = ? AND rowid = ?",
+                                 (json.dumps(updated, ensure_ascii=False), *target))
+            except sqlite3.IntegrityError as error:
+                raise ValueError("An identical annotation already has that name.") from error
+            return {"genbankFeature": annotation_payload(identifier, updated)}
+
+    def save_sequence_feature(self, key, feature):
+        with self.storage(write=True) as (database, _, _):
+            self.prepare_sequence_annotations(database)
+            find_row = "SELECT rowid FROM sequence_annotations WHERE sequence_key = ? AND feature = ?"
+            values = (key, json.dumps(feature, ensure_ascii=False))
+            row = database.execute(find_row, values).fetchone()
+            if row is None and feature["type"] == "translation":
+                # Keep the old annotation's ID when saving it with an explicit translation strand.
+                qualifiers = {name: value for name, value in feature["qualifiers"].items()
+                              if name != "translation_strand"}
+                legacy = {**feature, "qualifiers": qualifiers}
+                row = database.execute(find_row, (key, json.dumps(legacy, ensure_ascii=False))).fetchone()
+                if row:
+                    database.execute("UPDATE sequence_annotations SET feature = ? WHERE rowid = ?", (values[1], row[0]))
+            if row is None:
+                cursor = database.execute("INSERT INTO sequence_annotations VALUES (?, ?)", values)
+                row = (cursor.lastrowid,)
+            return annotation_payload(-row[0], feature)
 
     def handle(self, request):
         action = request["action"]
@@ -220,12 +300,11 @@ class LibrarySession:
                 document = read_genbank_document(path, template, records, links)
                 self.prepare_sequence_annotations(database)
                 for record in document["records"]:
-                    saved = database.execute(
-                        "SELECT rowid, feature FROM sequence_annotations WHERE sequence_key = ? ORDER BY rowid",
-                        (record["sequenceKey"],),
-                    )
-                    record["features"].extend({"id": -rowid, **json.loads(feature)} for rowid, feature in saved)
+                    record["features"] = self.sequence_features(database, record)
                 return {"genbankDocument": document}
+        if action in {"genbank_rename_annotation", "genbank_delete_annotation"}:
+            record = current_sequence(request.get("path") or "", request.get("sequenceKey"))
+            return self.edit_sequence_feature(record, request)
         if action in {"genbank_restrictions", "genbank_save_translation", "genbank_save_annotation"}:
             record = current_sequence(request.get("path") or "", request.get("sequenceKey"))
             if action == "genbank_restrictions":
@@ -234,14 +313,7 @@ class LibrarySession:
                 feature = translation_annotation(record, request.get("translation") or {})
             else:
                 feature = sequence_annotation(record, request.get("annotation") or {})
-            with self.storage(write=True) as (database, _, _):
-                self.prepare_sequence_annotations(database)
-                values = (record["sequenceKey"], json.dumps(feature, ensure_ascii=False))
-                database.execute("INSERT OR IGNORE INTO sequence_annotations VALUES (?, ?)", values)
-                rowid, = database.execute(
-                    "SELECT rowid FROM sequence_annotations WHERE sequence_key = ? AND feature = ?", values
-                ).fetchone()
-            return {"genbankFeature": {"id": -rowid, **feature}}
+            return {"genbankFeature": self.save_sequence_feature(record["sequenceKey"], feature)}
         if action == "review_import":
             return {"importReview": self.review_import(request["path"])}
         if action == "import":

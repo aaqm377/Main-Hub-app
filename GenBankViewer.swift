@@ -43,12 +43,69 @@ struct GenBankRecord: Decodable, Identifiable {
 
         let id: Int
         let type: String
-        let label: String
+        var label: String
         let qualifiers: [String: [String]]
         let location: String?
         let segments: [Segment]
         let oligo: GenBankDocument.Primer?
         let isPrimer: Bool
+        var annotationKey: String
+
+        var aminoAcids: String? {
+            guard let text = qualifiers["translation"]?.first else { return nil }
+            let protein = text.filter { !$0.isWhitespace }.uppercased()
+            return protein.isEmpty ? nil : protein
+        }
+
+        func dnaSequence(in sequence: GenBankSequenceData) -> [UInt8] {
+            dna(in: sequence, segments: codingSegments(in: sequence))
+        }
+
+        func residues(in sequence: GenBankSequenceData) -> [Int: UInt8] {
+            guard let protein = aminoAcids else { return [:] }
+            let indices = codingSegments(in: sequence).flatMap { segment -> [Int] in
+                let range = segment.start..<segment.end
+                return segment.strand == -1 ? Array(range.reversed()) : Array(range)
+            }
+            let first = (1...3).contains(codonStart) ? codonStart - 1 : 0
+            guard first + 3 <= indices.count else { return [:] }
+            let anchors = stride(from: first + 1, to: indices.count - 1, by: 3)
+            var residues: [Int: UInt8] = [:]
+            for (anchor, letter) in zip(anchors, protein.utf8) {
+                residues[indices[anchor]] = letter
+            }
+            return residues
+        }
+
+        private var codonStart: Int { qualifiers["codon_start"]?.first.flatMap(Int.init) ?? 1 }
+
+        private func codingSegments(in sequence: GenBankSequenceData) -> [Segment] {
+            guard segments.allSatisfy({ 0 <= $0.start && $0.start <= $0.end && $0.end <= sequence.bases.count })
+            else { return [] }
+            guard id < 0, type == "translation", let display = segments.first?.strand else { return segments }
+            let template = (display == -1 ? Array(segments.reversed()) : segments).map {
+                Segment(start: $0.start, end: $0.end, strand: 1)
+            }
+            let strand = qualifiers["translation_strand"]?.first.flatMap(Int.init) ?? originalStrand(
+                in: sequence, template: template, fallback: display
+            )
+            return strand == -1 ? template.reversed().map { Segment(start: $0.start, end: $0.end, strand: -1) } : template
+        }
+
+        private func originalStrand(in sequence: GenBankSequenceData, template: [Segment], fallback: Int) -> Int {
+            // Older saved translations stored the display arrow, which can differ from the translated strand.
+            let bases = dna(in: sequence, segments: template)
+            let forward = GenBankSequenceData.translate(bases, strand: .forward, frame: 0).aminoAcids == aminoAcids
+            let reverse = GenBankSequenceData.translate(bases, strand: .reverse, frame: 0).aminoAcids == aminoAcids
+            return forward == reverse ? fallback : reverse ? -1 : 1
+        }
+
+        private func dna(in sequence: GenBankSequenceData, segments: [Segment]) -> [UInt8] {
+            segments.flatMap { segment in
+                let bases = sequence.bases[segment.start..<segment.end]
+                return segment.strand == -1 ? bases.reversed().map(GenBankSequenceData.complement) : Array(bases)
+            }
+        }
 
         var primerOverhang: String? {
             guard isPrimer else { return nil }
@@ -147,8 +204,34 @@ struct GenBankCopySelection: View {
     }
 
     static func copy(_ bases: [UInt8]) {
+        copy(String(decoding: bases, as: UTF8.self))
+    }
+
+    static func copy(_ value: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(String(decoding: bases, as: UTF8.self), forType: .string)
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+}
+
+struct GenBankFeatureMenu: View {
+    let feature: GenBankRecord.Feature
+    let bases: String?
+    let rename: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        if let bases, feature.segments.contains(where: { $0.start < $0.end }) {
+            Button("Copy DNA Sequence") { GenBankCopySelection.copy(feature.dnaSequence(in: .init(bases))) }
+        }
+        if let translation = feature.aminoAcids {
+            Button("Copy Translation") { GenBankCopySelection.copy(translation) }
+        }
+        if let overhang = feature.primerOverhang {
+            Button("Copy Overhang") { GenBankCopySelection.copy(overhang) }
+        }
+        Divider()
+        Button("Rename Annotation…", action: rename)
+        Button("Delete Annotation…", role: .destructive, action: delete)
     }
 }
 
@@ -265,7 +348,7 @@ private struct GenBankFileView: View {
             if let document {
                 GenBankViewer(document: document, mapTitle: mapTitle, openLibraryRecord: openLibraryRecord,
                               loadRestrictions: loadRestrictions, saveTranslation: saveTranslation,
-                              saveAnnotation: saveAnnotation).id(path)
+                              saveAnnotation: saveAnnotation, editAnnotation: editAnnotation).id(path)
             } else if !error.isEmpty {
                 ContentUnavailableView("GenBank file unavailable", systemImage: "exclamationmark.circle",
                                        description: Text(error))
@@ -310,14 +393,36 @@ private struct GenBankFileView: View {
                               sequenceKey: record.sequenceKey)
     }
 
+    private func editAnnotation(_ record: GenBankRecord, _ feature: GenBankRecord.Feature, _ name: String?) async throws {
+        let action = name == nil ? "genbank_delete_annotation" : "genbank_rename_annotation"
+        let reply = try await send(LibraryRequest(action: action, path: path, sequenceKey: record.sequenceKey,
+                                                  annotationID: feature.id, annotationKey: feature.annotationKey,
+                                                  annotationName: name))
+        guard let index = document?.records.firstIndex(where: { $0.sequenceKey == record.sequenceKey }) else { return }
+        if name == nil {
+            document?.records[index].features.removeAll { $0.id == feature.id }
+        } else {
+            guard let renamed = reply.genbankFeature else {
+                throw EngineError(message: "The annotation could not be renamed.")
+            }
+            if let position = document?.records[index].features.firstIndex(where: { $0.id == feature.id }) {
+                document?.records[index].features[position].label = renamed.label
+                document?.records[index].features[position].annotationKey = renamed.annotationKey
+            }
+        }
+    }
+
     private func saveFeature(_ request: LibraryRequest, sequenceKey: String) async throws -> Int {
         let reply = try await send(request)
         guard let feature = reply.genbankFeature else {
             throw EngineError(message: "The annotation could not be saved.")
         }
-        if let index = document?.records.firstIndex(where: { $0.sequenceKey == sequenceKey }),
-           document?.records[index].features.contains(where: { $0.id == feature.id }) == false {
-            document?.records[index].features.append(feature)
+        if let index = document?.records.firstIndex(where: { $0.sequenceKey == sequenceKey }) {
+            if let position = document?.records[index].features.firstIndex(where: { $0.id == feature.id }) {
+                document?.records[index].features[position] = feature
+            } else {
+                document?.records[index].features.append(feature)
+            }
         }
         return feature.id
     }
@@ -335,6 +440,7 @@ private struct GenBankViewer: View {
     let loadRestrictions: (GenBankRecord) async throws -> [GenBankRestrictionEnzyme]
     let saveTranslation: (GenBankRecord, GenBankTranslationInput) async throws -> Int
     let saveAnnotation: (GenBankRecord, GenBankAnnotationInput) async throws -> Int
+    let editAnnotation: (GenBankRecord, GenBankRecord.Feature, String?) async throws -> Void
     @State private var recordID = 0
     @State private var page = Page.map
     @State private var selectedFeature: Int?
@@ -348,6 +454,13 @@ private struct GenBankViewer: View {
     @State private var annotatedEnzymes: [Int: Set<String>] = [:]
     @State private var showRestrictionCuts = true
     @State private var sequenceJump: Int?
+    @State private var annotationEdit: AnnotationEdit?
+
+    private struct AnnotationEdit: Identifiable {
+        let feature: GenBankRecord.Feature
+        let deleting: Bool
+        var id: Int { feature.id }
+    }
 
     var body: some View {
         if let record = document.records.first(where: { $0.id == recordID }) {
@@ -377,6 +490,10 @@ private struct GenBankViewer: View {
                                 Text("5′ overhang · " + overhang).font(.caption.monospaced())
                                     .foregroundStyle(.orange).textSelection(.enabled).lineLimit(2)
                             }
+                            if let protein = selection.aminoAcids {
+                                Text(GenBankSequenceData.groupedTranslation(protein)).font(.caption.monospaced())
+                                    .textSelection(.enabled).lineLimit(2)
+                            }
                         }
                         Spacer()
                         if page == .map, let bounds = record.selectionRegion(for: selection) {
@@ -386,6 +503,7 @@ private struct GenBankViewer: View {
                             Button("Show Feature") { page = selection.isPrimer ? .primers : .features }
                         }
                     }.padding(.horizontal, 12).padding(.vertical, 7).background(.bar)
+                        .contextMenu { annotationMenu(selection, record: record) }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onChange(of: recordID) { _, _ in
@@ -397,6 +515,15 @@ private struct GenBankViewer: View {
                 .onChange(of: page) { oldPage, _ in
                     filter = ""
                     if oldPage == .sequence { sequenceJump = nil }
+                }
+                .sheet(item: $annotationEdit) { edit in
+                    GenBankFeatureEditSheet(feature: edit.feature, deleting: edit.deleting) { name in
+                        try await editAnnotation(record, edit.feature, name)
+                        if edit.deleting && selectedFeature == edit.feature.id {
+                            selectedFeature = nil
+                            region = nil
+                        }
+                    }
                 }
         }
     }
@@ -500,7 +627,7 @@ private struct GenBankViewer: View {
             GenBankMap(record: record, title: mapTitle ?? record.name, origin: origin, showPrimers: showPrimerSites,
                        showAnnotations: showAnnotations, restrictionEnzymes: visibleRestrictionEnzymes(record),
                        selection: $selectedFeature, region: $region,
-                       showSequence: { page = .sequence })
+                       showSequence: { page = .sequence }, annotationMenu: { annotationMenu($0, record: record) })
         }
     }
 
@@ -520,7 +647,8 @@ private struct GenBankViewer: View {
                                 showRestrictionCuts: $showRestrictionCuts, restrictionEnzymes: enzymes,
                                 sequenceJump: sequenceJump,
                                 saveTranslation: { try await saveTranslation(record, $0) },
-                                saveAnnotation: { try await saveAnnotation(record, $0) })
+                                saveAnnotation: { try await saveAnnotation(record, $0) },
+                                annotationMenu: { annotationMenu($0, record: record) })
         } else {
             ContentUnavailableView("Sequence bases unavailable", systemImage: "text.alignleft")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -571,6 +699,12 @@ private struct GenBankViewer: View {
             .allSatisfy { term in fields.contains { $0.localizedCaseInsensitiveContains(term) } }
     }
 
+    private func annotationMenu(_ feature: GenBankRecord.Feature, record: GenBankRecord) -> GenBankFeatureMenu {
+        GenBankFeatureMenu(feature: feature, bases: record.sequence,
+                           rename: { annotationEdit = AnnotationEdit(feature: feature, deleting: false) },
+                           delete: { annotationEdit = AnnotationEdit(feature: feature, deleting: true) })
+    }
+
     private func annotationRow(_ feature: GenBankRecord.Feature, record: GenBankRecord) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -586,12 +720,16 @@ private struct GenBankViewer: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityAddTraits(selectedFeature == feature.id ? .isSelected : [])
+            if let protein = feature.aminoAcids {
+                Text(GenBankSequenceData.groupedTranslation(protein)).font(.caption.monospaced())
+                    .lineLimit(selectedFeature == feature.id ? nil : 2).textSelection(.enabled)
+            }
             if selectedFeature == feature.id {
                 Text(feature.type).font(.caption).foregroundStyle(.secondary)
                 if let location = feature.location {
                     Text(location).font(.caption.monospaced()).textSelection(.enabled)
                 }
-                ForEach(feature.qualifiers.keys.sorted(), id: \.self) { key in
+                ForEach(feature.qualifiers.keys.sorted().filter { $0 != "translation" }, id: \.self) { key in
                     Text(key + " · " + (feature.qualifiers[key] ?? []).joined(separator: ", "))
                         .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
@@ -604,6 +742,7 @@ private struct GenBankViewer: View {
                 }
             }
         }.padding(.vertical, 3)
+            .contextMenu { annotationMenu(feature, record: record) }
     }
 
     private func primerRow(_ primer: GenBankDocument.Primer) -> some View {
@@ -627,6 +766,56 @@ private struct GenBankViewer: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption).foregroundStyle(.secondary)
             Text(bases).font(.caption.monospaced()).textSelection(.enabled)
+        }
+    }
+}
+
+private struct GenBankFeatureEditSheet: View {
+    let feature: GenBankRecord.Feature
+    let deleting: Bool
+    let apply: (String?) async throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var nameFocused: Bool
+    @State private var name = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(deleting ? "Delete Annotation" : "Rename Annotation").font(.headline)
+            if deleting {
+                Text("Remove “\(feature.label)” from the Sequence Viewer in this workspace?")
+            } else {
+                TextField("Annotation name", text: $name).textFieldStyle(.roundedBorder).focused($nameFocused)
+            }
+            if let error { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.disabled(saving)
+                Button(deleting ? "Delete" : "Rename", role: deleting ? .destructive : nil) {
+                    Task { await save() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(saving || (!deleting && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            }
+        }
+        .padding(18).frame(width: 390)
+        .task {
+            name = feature.label
+            nameFocused = !deleting
+        }
+        .interactiveDismissDisabled(saving)
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        do {
+            try await apply(deleting ? nil : name)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }
