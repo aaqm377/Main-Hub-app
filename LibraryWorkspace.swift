@@ -179,16 +179,29 @@ struct LibraryDetail: Decodable, Identifiable {
     let editable: Bool
 }
 
-struct LibraryRecordTarget: Equatable {
+struct LibraryRecordLocation: Equatable {
+    enum Tab: String {
+        case details = "Details", roadmap = "Roadmap", experiments = "Experiments", svg = "SVG", sequence = "GenBank"
+    }
+
     let id: String
+    var tab: Tab = .details
+    var pageOrigin: String? = nil
+}
+
+struct LibraryRecordTarget: Equatable {
+    let record: LibraryRecordLocation?
     private let visit = UUID()
 }
 
 struct LibraryWorkspace: View {
+    private typealias RecordTab = LibraryRecordLocation.Tab
+
     let send: (LibraryRequest) async throws -> LibraryReply
     let refresh: Int
     let requestedRecord: LibraryRecordTarget?
     let openCondition: (String, String) -> Void
+    let recordNavigation: (LibraryRecordLocation?, Bool) -> Void
 
     @State private var catalog: LibraryReply?
     @State private var handledRecord: LibraryRecordTarget?
@@ -198,7 +211,7 @@ struct LibraryWorkspace: View {
     @State private var query = ""
     @State private var category = ""
     @State private var unresolvedOnly = false
-    @State private var mode = Page.details
+    @State private var mode = RecordTab.details
     @AppStorage("MainHubLibraryInventoryLayout") private var inventoryLayout = InventoryLayout.list
     @AppStorage("MainHubLibraryRoadmapLayout") private var roadmapLayout = LibraryRoadmapLayout.stages
     @State private var tables: [LibraryTableGroup] = []
@@ -213,10 +226,6 @@ struct LibraryWorkspace: View {
     @State private var error = ""
     @State private var detailError = ""
     @State private var busy = false
-
-    private enum Page: String {
-        case details = "Details", roadmap = "Roadmap", experiments = "Experiments", svg = "SVG", sequence = "GenBank"
-    }
 
     private enum InventoryLayout: String {
         case list = "List", table = "Table"
@@ -328,7 +337,7 @@ struct LibraryWorkspace: View {
     private var recordPage: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Button(action: returnToInventory) {
+                Button { returnToInventory() } label: {
                     Label(inventoryLayout == .table ? "Back to Table" : "Back to List",
                           systemImage: "chevron.left")
                 }
@@ -461,7 +470,7 @@ struct LibraryWorkspace: View {
             guard category != id else { return }
             category = id
             roadmapHistory.removeAll()
-            if !visibleItems.contains(where: { $0.id == selection }) { selection = nil }
+            if selection != nil && !visibleItems.contains(where: { $0.id == selection }) { returnToInventory() }
         } label: {
             Text(title).font(.callout.weight(category == id ? .semibold : .regular))
                 .padding(.horizontal, 10).padding(.vertical, 5)
@@ -648,15 +657,16 @@ struct LibraryWorkspace: View {
             if let id {
                 selectRecord(id)
             } else {
-                selection = nil
+                returnToInventory()
             }
         }
     }
 
-    private func returnToInventory() {
+    private func returnToInventory(newVisit: Bool = true) {
         recordPageOrigin = nil
         selection = nil
         roadmapHistory.removeAll()
+        recordNavigation(nil, newVisit)
     }
 
     private func detailPane(_ record: LibraryDetail) -> some View {
@@ -677,13 +687,20 @@ struct LibraryWorkspace: View {
                     Text(record.title).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }
                 HStack {
-                    Picker("Record view", selection: $mode) {
-                        Text(Page.details.rawValue).tag(Page.details)
-                        Text(Page.roadmap.rawValue).tag(Page.roadmap)
-                        if record.kind == "strain" { Text(Page.experiments.rawValue).tag(Page.experiments) }
-                        if record.diagram != nil { Text(Page.svg.rawValue).tag(Page.svg) }
+                    Picker("Record view", selection: Binding(get: { mode }, set: { tab in
+                        mode = tab
+                        publishLocation(newVisit: false)
+                    })) {
+                        Text(RecordTab.details.rawValue).tag(RecordTab.details)
+                        Text(RecordTab.roadmap.rawValue).tag(RecordTab.roadmap)
+                        if record.kind == "strain" {
+                            Text(RecordTab.experiments.rawValue).tag(RecordTab.experiments)
+                        }
+                        if record.diagram != nil {
+                            Text(RecordTab.svg.rawValue).tag(RecordTab.svg)
+                        }
                         if record.diagram?.genBankResources.isEmpty == false {
-                            Text(Page.sequence.rawValue).tag(Page.sequence)
+                            Text(RecordTab.sequence.rawValue).tag(RecordTab.sequence)
                         }
                     }.pickerStyle(.segmented).labelsHidden()
                     Spacer(minLength: 6)
@@ -799,7 +816,7 @@ struct LibraryWorkspace: View {
         catalog?.schemas?.first { $0.id == key }?.label ?? ""
     }
 
-    private func selectRecord(_ id: String) {
+    private func selectRecord(_ id: String, publish: Bool = true) {
         guard let item = catalog?.items?.first(where: { $0.id == id }) else { return }
         if item.kind == "plasmid" && recordPageOrigin == nil && tableDraft == nil {
             recordPageOrigin = id
@@ -810,6 +827,12 @@ struct LibraryWorkspace: View {
             if !category.isEmpty { category = item.kind }
         }
         selection = id
+        if publish { publishLocation(newVisit: true) }
+    }
+
+    private func publishLocation(newVisit: Bool) {
+        guard let selection else { return }
+        recordNavigation(LibraryRecordLocation(id: selection, tab: mode, pageOrigin: recordPageOrigin), newVisit)
     }
 
     private func openFromSequence(_ id: String) {
@@ -818,10 +841,17 @@ struct LibraryWorkspace: View {
     }
 
     private func followRequestedRecord() {
-        guard let requestedRecord, handledRecord != requestedRecord,
-              catalog?.items?.contains(where: { $0.id == requestedRecord.id }) == true else { return }
+        guard let requestedRecord, handledRecord != requestedRecord, let catalog else { return }
         handledRecord = requestedRecord
-        openFromSequence(requestedRecord.id)
+        guard let record = requestedRecord.record,
+              catalog.items?.contains(where: { $0.id == record.id }) == true else {
+            returnToInventory(newVisit: false)
+            return
+        }
+        roadmapHistory.removeAll()
+        mode = record.tab
+        recordPageOrigin = record.pageOrigin
+        selectRecord(record.id, publish: false)
     }
 
     private func openFromRoadmap(_ id: String) {
@@ -847,7 +877,9 @@ struct LibraryWorkspace: View {
 
     @MainActor private func reload() async throws {
         catalog = try await send(LibraryRequest(action: "catalog"))
-        if let id = selection, catalog?.items?.contains(where: { $0.id == id }) != true { returnToInventory() }
+        if let id = selection, catalog?.items?.contains(where: { $0.id == id }) != true {
+            returnToInventory(newVisit: false)
+        }
         followRequestedRecord()
     }
 

@@ -53,7 +53,9 @@ for the first time. Select the folder containing `experiment_data/` and the
 Pixi environment. The app remembers the selected workspace.
 
 Use the chevrons in the left sidebar to expand each hub's pages. Clicking a
-hub's name returns to its last page. Library Hub has **Records**, **Protocols**,
+hub's name returns to its last page. The toolbar's **Back** and **Forward**
+buttons retrace your visits through hubs, pages, and linked records. The
+keyboard shortcuts are **⌘[** and **⌘]**. Library Hub has **Records**, **Protocols**,
 and **Tools**. Tools includes both PCR master mixes, DpnI Mix, DpnI Digest,
 PCR, TD-PCR, Gibson Assembly, Golden Gate Assembly, and the Tₘ Calculator.
 
@@ -136,8 +138,10 @@ Open **Experiment Record → Conditions** to inspect the selected run's
 condition groups, hosts, strains, plasmids, treatments, and replicate wells.
 Strain and plasmid IDs open their Library records. In **Library Hub →
 Records → Strains**, the **Experiments** tab lists confirmed uses of the
-selected strain. Click a condition to open and highlight it on its physical
-run, including companion runs that share a Markdown record.
+selected strain. Use **Search experimental conditions** to filter the rows by
+run name, condition, reporter, parameters such as `660nm`, or plate and wells.
+Click a condition to open and highlight it on its physical run, including
+companion runs that share a Markdown record.
 For a condition that needs review, choose **Match Strain…**, verify the match,
 and use **Save Match** to update that condition group. If Plate Setup changed
 outside Main Hub, review and save the current layout before matching.

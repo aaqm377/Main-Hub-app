@@ -282,6 +282,7 @@ struct StrainExperimentTable: View {
 
     @State private var result: StrainExperiments?
     @State private var error: String?
+    @State private var query = ""
 
     private let columns = [("Condition", 145.0), ("Reporter", 142.0), ("Parameters", 190.0),
                            ("Setup", 130.0), ("Plate and wells", 175.0)]
@@ -302,7 +303,25 @@ struct StrainExperimentTable: View {
                         ContentUnavailableView("No linked experiments", systemImage: "tablecells",
                                                description: Text("Confirmed uses of this strain will appear here."))
                     } else {
-                        table(result.runs)
+                        HStack {
+                            TextField("Search experimental conditions", text: $query)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(maxWidth: 380)
+                                .help("Search run names, conditions, reporters, parameters, and wells.")
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    Label("Clear condition search", systemImage: "xmark.circle.fill")
+                                }.labelStyle(.iconOnly).buttonStyle(.plain)
+                            }
+                            Spacer()
+                        }.padding(.horizontal, 12)
+                        let runs = filteredRuns(result.runs)
+                        if runs.isEmpty {
+                            ContentUnavailableView("No matching conditions", systemImage: "magnifyingglass",
+                                                   description: Text("Try another condition, parameter, or run name."))
+                        } else {
+                            table(runs)
+                        }
                     }
                 }.padding(.vertical, 6)
             } else {
@@ -313,12 +332,25 @@ struct StrainExperimentTable: View {
         .task(id: strain) {
             result = nil
             error = nil
+            query = ""
             do {
                 let reply = try await send(LibraryRequest(action: "strain_experiments", id: strain))
                 if !Task.isCancelled { result = reply.strainExperiments }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
+        }
+    }
+
+    private func filteredRuns(_ runs: [StrainExperiments.Run]) -> [StrainExperiments.Run] {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return runs }
+        return runs.compactMap { run in
+            let matches = run.rows.filter { row in
+                let text = [run.id, row.parameters, row.parameters.filter { !$0.isWhitespace }]
+                    + Array(row.condition.values) + row.wells.map(\.display)
+                return matchesLibrarySearch(query, in: text.joined(separator: "\n"))
+            }
+            return matches.isEmpty ? nil : StrainExperiments.Run(id: run.id, rows: matches)
         }
     }
 

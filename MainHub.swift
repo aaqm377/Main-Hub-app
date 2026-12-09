@@ -1027,7 +1027,9 @@ private struct WorkspaceLifecycle: Decodable {
 
 private struct DesktopWorkspace: View {
     @StateObject private var editor = Editor()
-    @State private var page: WorkspacePage?
+    @State private var history = WorkspaceHistory()
+    @State private var movingThroughHistory = false
+    @State private var pendingNavigation: WorkspaceHistory.Move?
     @State private var lastPageByHub: [WorkspaceHub: WorkspacePage] = [:]
     @State private var lifecycle: WorkspaceLifecycle?
     @State private var lifecycleRun = ""
@@ -1038,12 +1040,11 @@ private struct DesktopWorkspace: View {
     @State private var query = ""
     @State private var matches: [WorkspaceMatch] = []
     @State private var searchMessage = ""
-    @State private var selectedStudy: String?
     @State private var catalogRevision = 0
     @State private var libraryRefresh = 0
+    @State private var libraryOpened = false
     @State private var libraryTarget: LibraryRecordTarget?
     @State private var recordConditionTarget: RunConditionTarget?
-    @State private var pendingConditionTarget: RunConditionTarget?
     @State private var recordDraftDirty = false
 
     var body: some View {
@@ -1056,6 +1057,12 @@ private struct DesktopWorkspace: View {
         }
         .navigationTitle("Main Hub")
         .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                historyButton("Back", symbol: "chevron.left", move: .back)
+                    .keyboardShortcut("[", modifiers: .command)
+                historyButton("Forward", symbol: "chevron.right", move: .forward)
+                    .keyboardShortcut("]", modifiers: .command)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button(action: editor.chooseWorkspace) {
                     Label("Open Workspace…", systemImage: "folder")
@@ -1066,13 +1073,23 @@ private struct DesktopWorkspace: View {
         }
         .frame(minWidth: 940, minHeight: 610)
         .task { await editor.restoreWorkspace() }
+        .onChange(of: editor.workspace) {
+            history = WorkspaceHistory()
+            lastPageByHub = [:]
+            libraryOpened = false
+            libraryTarget = nil
+            recordConditionTarget = nil
+            pendingNavigation = nil
+        }
         .alert("Discard unsaved experiment record edits?", isPresented: Binding(
-            get: { pendingConditionTarget != nil }, set: { if !$0 { pendingConditionTarget = nil } }),
-               presenting: pendingConditionTarget) { target in
+            get: { pendingNavigation != nil }, set: { if !$0 { pendingNavigation = nil } }),
+               presenting: pendingNavigation) { move in
             Button("Cancel", role: .cancel) {}
-            Button("Discard and Open Condition", role: .destructive) { followCondition(target) }
-        } message: { target in
-            Text("Opening \(target.run) will switch away from the current experiment record.")
+            Button("Discard and Continue", role: .destructive) { go(move, discardRecordEdits: true) }
+        } message: { move in
+            if let run = history.destination(for: move)?.run {
+                Text("Opening \(run) will switch away from the current experiment record.")
+            }
         }
         .task(id: LifecycleKey(workspace: editor.workspace, run: editor.run, revision: catalogRevision, page: page)) {
             lifecycleError = ""
@@ -1097,6 +1114,15 @@ private struct DesktopWorkspace: View {
     }
 
     private var hub: WorkspaceHub? { page?.hub }
+    private var page: WorkspacePage? { history.current.page }
+
+    private func historyButton(_ title: String, symbol: String, move: WorkspaceHistory.Move) -> some View {
+        Button { go(move) } label: { Label(title, systemImage: symbol) }
+            .labelStyle(.iconOnly)
+            .help(title)
+            .disabled(editor.workspace == nil || editor.busy || movingThroughHistory
+                      || history.destination(for: move) == nil)
+    }
     private var showSetup: Bool { page == .setup }
     private var showRecord: Bool { page == .record }
 
@@ -1124,6 +1150,14 @@ private struct DesktopWorkspace: View {
                         .opacity(showRecord ? 1 : 0)
                         .allowsHitTesting(showRecord)
                         .accessibilityHidden(!showRecord)
+                    if libraryOpened {
+                        LibraryWorkspace(send: editor.library, refresh: libraryRefresh, requestedRecord: libraryTarget,
+                                         openCondition: openCondition, recordNavigation: libraryRecordNavigation)
+                            .id(editor.workspace)
+                            .opacity(page == .libraryRecords ? 1 : 0)
+                            .allowsHitTesting(page == .libraryRecords)
+                            .accessibilityHidden(page != .libraryRecords)
+                    }
                     activeHub
                 }
                 .frame(maxHeight: .infinity)
@@ -1176,12 +1210,11 @@ private struct DesktopWorkspace: View {
                             Button {
                                 searchExpanded = false
                                 if hit.kind == "Run" {
-                                    openResults()
-                                    Task { await editor.chooseRun(hit.target) }
+                                    go(.open(.run(.results, hit.target)))
                                 } else {
                                     let isStudy = hit.kind == "Family study"
-                                    selectedStudy = (isStudy ? "study:" : "dossier:") + hit.target
-                                    navigate(isStudy ? .studies : .dossiers)
+                                    let id = (isStudy ? "study:" : "dossier:") + hit.target
+                                    go(.open(.study(isStudy ? .studies : .dossiers, id)))
                                 }
                             } label: {
                                 VStack(alignment: .leading) {
@@ -1250,8 +1283,66 @@ private struct DesktopWorkspace: View {
     }
 
     private func navigate(_ destination: WorkspacePage?) {
-        page = destination
-        if let destination { lastPageByHub[destination.hub] = destination }
+        if destination == .libraryRecords {
+            go(.open(.library(nil)))
+        } else if destination == page {
+            return
+        } else if let destination,
+                  destination == .process || (destination.hub == .run && destination != .recordCompletion) {
+            go(.open(.run(destination, editor.run)))
+        } else {
+            go(.open(.page(destination)))
+        }
+    }
+
+    private func go(_ move: WorkspaceHistory.Move, discardRecordEdits: Bool = false) {
+        guard !movingThroughHistory, editor.workspace != nil else { return }
+        history.replaceCurrent(history.current.withRun(editor.run))
+        guard let destination = history.destination(for: move) else { return }
+        if let run = destination.run, run != editor.run, run.isEmpty || editor.runs.contains(run) {
+            guard !editor.busy else { return }
+            if recordDraftDirty && !discardRecordEdits {
+                pendingNavigation = move
+                return
+            }
+            let workspace = editor.workspace
+            movingThroughHistory = true
+            Task {
+                defer { movingThroughHistory = false }
+                await editor.chooseRun(run)
+                if editor.workspace == workspace && editor.run == run { apply(move) }
+            }
+        } else {
+            apply(move)
+        }
+    }
+
+    private func apply(_ move: WorkspaceHistory.Move) {
+        history.move(move)
+        let destination = history.current.withRun(editor.run)
+        history.replaceCurrent(destination)
+        recordConditionTarget = nil
+        if let page = destination.page {
+            lastPageByHub[page.hub] = page
+            if page.hub == .library { libraryOpened = true }
+        }
+        switch destination {
+        case .library(let record):
+            libraryTarget = LibraryRecordTarget(record: record)
+        case .run(.record, let run, .some(let condition)):
+            recordConditionTarget = RunConditionTarget(run: run, condition: condition)
+        default:
+            break
+        }
+    }
+
+    private func libraryRecordNavigation(_ record: LibraryRecordLocation?, _ newVisit: Bool) {
+        guard page == .libraryRecords else { return }
+        if newVisit {
+            history.move(.open(.library(record)))
+        } else {
+            history.replaceCurrent(.library(record))
+        }
     }
 
     private func openHub(_ hub: WorkspaceHub) {
@@ -1288,26 +1379,11 @@ private struct DesktopWorkspace: View {
     }
 
     private func openLibraryRecord(_ id: String) {
-        libraryTarget = LibraryRecordTarget(id: id)
-        navigate(.libraryRecords)
+        go(.open(.library(LibraryRecordLocation(id: id))))
     }
 
     private func openCondition(_ run: String, _ condition: String) {
-        let target = RunConditionTarget(run: run, condition: condition)
-        if recordDraftDirty && editor.run != run {
-            pendingConditionTarget = target
-        } else {
-            followCondition(target)
-        }
-    }
-
-    private func followCondition(_ target: RunConditionTarget) {
-        Task {
-            if editor.run != target.run { await editor.chooseRun(target.run) }
-            guard editor.run == target.run else { return }
-            recordConditionTarget = target
-            navigate(.record)
-        }
+        go(.open(.run(.record, run, condition: condition)))
     }
 
     private var welcome: some View {
@@ -1333,7 +1409,7 @@ private struct DesktopWorkspace: View {
         switch page {
         case nil:
             HubHome(select: openHub)
-        case .setup, .record:
+        case .setup, .record, .libraryRecords:
             EmptyView()
         case .recordCompletion:
             ExperimentRecordCompletionWorkspace(catalogRevision: catalogRevision, load: editor.recordCompletion,
@@ -1352,26 +1428,18 @@ private struct DesktopWorkspace: View {
             }
         case .genBank:
             GenBankFilesPage(send: editor.library, openLibraryRecord: openLibraryRecord)
-        case .libraryRecords, .libraryProtocols, .libraryTools, .meltingTemperature,
+        case .libraryProtocols, .libraryTools, .meltingTemperature,
              .phusionMix, .taqMix, .dpniMix, .pcr, .touchdownPCR, .dpniDigest, .gibson, .goldenGate:
-            let showingRecords = page == .libraryRecords
-            ZStack {
-                LibraryWorkspace(send: editor.library, refresh: libraryRefresh, requestedRecord: libraryTarget,
-                                 openCondition: openCondition)
-                    .opacity(showingRecords ? 1 : 0)
-                    .allowsHitTesting(showingRecords)
-                    .accessibilityHidden(!showingRecords)
-                if page == .libraryTools {
-                    LibraryToolsMenu { navigate($0) }
-                } else if page == .meltingTemperature {
-                    PrimerTmCalculator(send: editor.library) { libraryRefresh += 1 }
-                } else if let tool = page?.reactionTool {
-                    LibraryReactionTool(tool: tool, send: editor.library) { libraryRefresh += 1 }
-                        .id(tool)
-                } else if !showingRecords, let page {
-                    ContentUnavailableView(page.rawValue, systemImage: page.libraryPageIcon)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+            if page == .libraryTools {
+                LibraryToolsMenu { navigate($0) }
+            } else if page == .meltingTemperature {
+                PrimerTmCalculator(send: editor.library) { libraryRefresh += 1 }
+            } else if let tool = page?.reactionTool {
+                LibraryReactionTool(tool: tool, send: editor.library) { libraryRefresh += 1 }
+                    .id(tool)
+            } else if let page {
+                ContentUnavailableView(page.rawValue, systemImage: page.libraryPageIcon)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         case .results:
             ResultsBrowser(run: editor.run, send: editor.results).id(editor.run)
@@ -1386,7 +1454,8 @@ private struct DesktopWorkspace: View {
     }
 
     private func studyBrowser(group: String) -> some View {
-        CatalogBrowser(workspace: editor.workspace, initialSelection: selectedStudy, sidebarGroup: group,
+        let studyID: String? = if case .study(_, let id) = history.current { id } else { nil }
+        return CatalogBrowser(workspace: editor.workspace, initialSelection: studyID, sidebarGroup: group,
                        load: { try await editor.catalog("studies") }) { item in
             VStack(alignment: .leading) {
                 HStack {
@@ -1398,8 +1467,7 @@ private struct DesktopWorkspace: View {
                     Menu("Open Linked Run") {
                         ForEach(linked, id: \.self) { id in
                             Button(id) {
-                                openResults()
-                                Task { await editor.chooseRun(id) }
+                                go(.open(.run(.results, id)))
                             }.disabled(!editor.runs.contains(id))
                         }
                     }

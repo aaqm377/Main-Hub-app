@@ -1,5 +1,68 @@
 import SwiftUI
 
+enum WorkspaceDestination: Equatable {
+    case page(WorkspacePage?)
+    case run(WorkspacePage, String, condition: String? = nil)
+    case study(WorkspacePage, String)
+    case library(LibraryRecordLocation?)
+
+    var page: WorkspacePage? {
+        switch self {
+        case .page(let page): page
+        case .run(let page, _, _), .study(let page, _): page
+        case .library: .libraryRecords
+        }
+    }
+
+    var run: String? {
+        if case .run(_, let run, _) = self { return run }
+        return nil
+    }
+
+    func withRun(_ run: String) -> Self {
+        if case .run(let page, let previous, _) = self, previous != run { return .run(page, run) }
+        return self
+    }
+}
+
+struct WorkspaceHistory {
+    enum Move {
+        case open(WorkspaceDestination), back, forward
+    }
+
+    private(set) var current = WorkspaceDestination.page(nil)
+    private var back: [WorkspaceDestination] = []
+    private var forward: [WorkspaceDestination] = []
+
+    func destination(for move: Move) -> WorkspaceDestination? {
+        switch move {
+        case .open(let destination): destination == current ? nil : destination
+        case .back: back.last
+        case .forward: forward.last
+        }
+    }
+
+    mutating func replaceCurrent(_ destination: WorkspaceDestination) {
+        current = destination
+    }
+
+    mutating func move(_ move: Move) {
+        guard let destination = destination(for: move) else { return }
+        switch move {
+        case .open:
+            back.append(current)
+            forward.removeAll()
+        case .back:
+            back.removeLast()
+            forward.append(current)
+        case .forward:
+            forward.removeLast()
+            back.append(current)
+        }
+        current = destination
+    }
+}
+
 enum WorkspaceHub: String, CaseIterable {
     case experiment = "Experiment Hub"
     case run = "Run Hub"
