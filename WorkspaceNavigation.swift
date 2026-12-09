@@ -67,7 +67,6 @@ enum WorkspaceHub: String, CaseIterable {
     case experiment = "Experiment Hub"
     case run = "Run Hub"
     case study = "Study Hub"
-    case plasmid = "Plasmid Hub"
     case library = "Library Hub"
 
     var pages: [WorkspacePage] {
@@ -79,7 +78,6 @@ enum WorkspaceHub: String, CaseIterable {
         case .experiment: "square.grid.3x3"
         case .run: "chart.xyaxis.line"
         case .study: "books.vertical"
-        case .plasmid: "circle.hexagongrid"
         case .library: "tray.full"
         }
     }
@@ -89,7 +87,6 @@ enum WorkspaceHub: String, CaseIterable {
         case .experiment: "Set up and process experiment runs"
         case .run: "Browse run results and edit plots"
         case .study: "Read family dossiers and syntheses"
-        case .plasmid: "Browse plasmid maps and resources"
         case .library: "Track catalog records and trace their lineage"
         }
     }
@@ -99,7 +96,6 @@ enum WorkspaceHub: String, CaseIterable {
         case .experiment: .blue
         case .run: .teal
         case .study: .indigo
-        case .plasmid: .green
         case .library: .orange
         }
     }
@@ -117,8 +113,6 @@ enum WorkspacePage: String, CaseIterable {
     case dossiers = "Family dossiers"
     case syntheses = "Family syntheses"
     case studies = "Family studies"
-    case maps = "Plasmid maps"
-    case genBank = "Sequence Viewer"
     case libraryRecords = "Records"
     case libraryProtocols = "Protocols"
     case libraryTools = "Tools"
@@ -137,7 +131,6 @@ enum WorkspacePage: String, CaseIterable {
         case .setup, .process: .experiment
         case .results, .plotGallery, .plots, .record, .recordCompletion: .run
         case .studyOverview, .dossiers, .syntheses, .studies: .study
-        case .maps, .genBank: .plasmid
         case .libraryRecords, .libraryProtocols, .libraryTools, .meltingTemperature,
              .phusionMix, .taqMix, .dpniMix, .pcr, .touchdownPCR, .dpniDigest, .gibson, .goldenGate: .library
         }

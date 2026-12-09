@@ -174,12 +174,22 @@ struct LibraryDetail: Decodable, Identifiable {
     let row: Int?
     let issues: [Issue]
     let diagram: CatalogItem?
+    let genbankPath: String?
     let relations: [Relation]
     let upstream: [Tier]
     let downstream: [Tier]
     let related: [Link]
     let revision: Int
     let editable: Bool
+
+    var genBankResources: [CatalogItem.Resource] {
+        let indexed = diagram?.genBankResources ?? []
+        guard let genbankPath else { return indexed }
+        let attached = CatalogItem.Resource(label: "Attached GenBank file", path: genbankPath)
+        return [attached] + indexed.filter { $0.path != genbankPath }
+    }
+
+    var showsGenBank: Bool { kind == "plasmid" || !genBankResources.isEmpty }
 }
 
 struct LibraryRecordLocation: Equatable {
@@ -702,7 +712,7 @@ struct LibraryWorkspace: View {
                         if record.diagram != nil {
                             Text(RecordTab.svg.rawValue).tag(RecordTab.svg)
                         }
-                        if record.diagram?.genBankResources.isEmpty == false {
+                        if record.showsGenBank {
                             Text(RecordTab.sequence.rawValue).tag(RecordTab.sequence)
                         }
                     }.pickerStyle(.segmented).labelsHidden()
@@ -739,19 +749,58 @@ struct LibraryWorkspace: View {
                     fields(record)
                 }
             case .sequence:
-                if let diagram = record.diagram, !diagram.genBankResources.isEmpty {
-                    IndexedGenBankView(item: diagram, send: send, openLibraryRecord: openFromSequence).id(diagram.id)
-                } else {
-                    fields(record)
-                }
+                genBank(record)
             }
         }
         .onChange(of: record.diagram?.id, initial: true) { _, diagram in
             if diagram == nil && mode == .svg { mode = .details }
-            if record.diagram?.genBankResources.isEmpty != false && mode == .sequence { mode = .details }
+        }
+        .onChange(of: record.showsGenBank, initial: true) { _, available in
+            if !available && mode == .sequence { mode = .details }
         }
         .onChange(of: record.kind, initial: true) { _, kind in
             if kind != "strain" && mode == .experiments { mode = .details }
+        }
+    }
+
+    private func genBank(_ record: LibraryDetail) -> some View {
+        let sources = record.genBankResources
+        return VStack(spacing: 0) {
+            if record.kind == "plasmid" {
+                HStack {
+                    Button(record.genbankPath == nil ? "Attach GenBank File…" : "Replace GenBank File…") {
+                        attachGenBank(to: record)
+                    }.disabled(busy)
+                    Spacer()
+                }.padding(.horizontal, 12).padding(.vertical, 8)
+                Divider()
+            }
+            if sources.isEmpty {
+                ContentUnavailableView("No GenBank file attached", systemImage: "doc.magnifyingglass",
+                                       description: Text("Attach a .gb, .gbk, or .genbank file to view its sequence and annotations."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GenBankSourcesView(code: record.code, name: record.title, sources: sources,
+                                   send: send, openLibraryRecord: openFromSequence)
+                    .id(record.id)
+            }
+        }
+    }
+
+    private func attachGenBank(to record: LibraryDetail) {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a GenBank file for \(record.code)"
+        panel.allowedContentTypes = ["gb", "gbk", "genbank"].compactMap {
+            UTType(filenameExtension: $0, conformingTo: .data)
+        }
+        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        Task {
+            await perform {
+                let reply = try await send(LibraryRequest(action: "genbank_attach_source", id: record.id,
+                                                          path: path, revision: record.revision))
+                try await reload()
+                notice = reply.message ?? ""
+            }
         }
     }
 

@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct GenBankDocument: Decodable {
     struct Primer: Decodable, Identifiable {
@@ -270,67 +269,38 @@ struct GenBankFeatureBar: Shape {
 
 typealias GenBankRequest = (LibraryRequest) async throws -> LibraryReply
 
-struct GenBankFilesPage: View {
-    let send: GenBankRequest
-    let openLibraryRecord: (String) -> Void
-    @State private var path: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button("Open GenBank File…", action: chooseFile).buttonStyle(.borderedProminent)
-                Spacer()
-            }
-            .padding(12)
-            .background(.bar)
-            Divider()
-            if let path {
-                GenBankFileView(path: path, template: nil, send: send, openLibraryRecord: openLibraryRecord)
-            } else {
-                ContentUnavailableView("Open a GenBank file", systemImage: "doc.magnifyingglass",
-                                       description: Text("Choose a .gb, .gbk, or .genbank file to inspect its sequence and annotations."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private func chooseFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = ["gb", "gbk", "genbank"].map {
-            UTType(filenameExtension: $0, conformingTo: .data) ?? .data
-        }
-        if panel.runModal() == .OK { path = panel.url?.path }
-    }
-}
-
-struct IndexedGenBankView: View {
-    let item: CatalogItem
+struct GenBankSourcesView: View {
+    let code: String
+    let name: String
+    let sources: [CatalogItem.Resource]
     let send: GenBankRequest
     let openLibraryRecord: (String) -> Void
     @State private var chosenPath: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            if item.genBankResources.count > 1 {
+            if sources.count > 1 {
                 Picker("GenBank source", selection: $chosenPath) {
-                    ForEach(item.genBankResources) { source in
+                    ForEach(sources) { source in
                         Text(URL(fileURLWithPath: source.path).lastPathComponent).tag(Optional(source.path))
                     }
                 }
                 .padding(10)
-                .task { chosenPath = chosenPath ?? item.genBankResources.first?.path }
             }
-            if let path = chosenPath ?? item.genBankResources.first?.path {
-                GenBankFileView(path: path, template: item.title, mapTitle: mapTitle,
+            if let path = sources.first(where: { $0.path == chosenPath })?.path ?? sources.first?.path {
+                GenBankFileView(path: path, template: code, mapTitle: mapTitle,
                                 send: send, openLibraryRecord: openLibraryRecord)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: sources.map(\.path), initial: true) { previous, current in
+            if previous.first != current.first || !current.contains(chosenPath ?? "") { chosenPath = current.first }
+        }
     }
 
     private var mapTitle: String {
-        let name = item.detail.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        return name.isEmpty || name == item.title ? item.title : item.title + "\n" + name
+        let construct = name.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return construct.isEmpty || construct == code ? code : code + "\n" + construct
     }
 }
 

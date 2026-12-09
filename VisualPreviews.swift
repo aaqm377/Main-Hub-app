@@ -66,11 +66,8 @@ struct PlasmidDetail: View {
     let item: CatalogItem
     let send: GenBankRequest
     let openLibraryRecord: (String) -> Void
-    var prefersAnnotatedMap = false
     @State private var zoom = 1.0
-    @State private var previewOverride: Bool?
-
-    private var showGenBank: Bool { previewOverride ?? (prefersAnnotatedMap && !item.genBankResources.isEmpty) }
+    @State private var showGenBank = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,7 +84,7 @@ struct PlasmidDetail: View {
                         }
                     }.disabled(item.links?.isEmpty != false)
                     if !item.genBankResources.isEmpty {
-                        Button(showGenBank ? "Original SVG" : "Annotated Map") { previewOverride = !showGenBank }
+                        Button(showGenBank ? "Original SVG" : "Annotated Map") { showGenBank.toggle() }
                     }
                     Spacer()
                     if !showGenBank {
@@ -107,7 +104,8 @@ struct PlasmidDetail: View {
             .background(.bar)
             Divider()
             if showGenBank {
-                IndexedGenBankView(item: item, send: send, openLibraryRecord: openLibraryRecord)
+                GenBankSourcesView(code: item.title, name: item.detail, sources: item.genBankResources,
+                                   send: send, openLibraryRecord: openLibraryRecord)
             } else if let svg = try? String(contentsOfFile: item.path, encoding: .utf8) {
                 SVGPreview(svg: svg, fillsViewport: true, zoom: zoom)
                     .accessibilityLabel("Plasmid map")

@@ -294,6 +294,51 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(reopened["features"], [])
         self.assertEqual(source.read_bytes(), original)
 
+    def test_new_plasmid_can_link_a_genbank_source_without_an_indexed_diagram(self):
+        added = self.call("create_table", kind="plasmid", revision=self.call("catalog")["revision"],
+                          fields={"Plasmid Code": "pAQM101E", "Plasmid Name": "Sequence fixture"})
+        key = added["selectedID"]
+        detail = self.call("detail", id=key)["detail"]
+        self.assertIsNone(detail["diagram"])
+        self.assertIsNone(detail["genbankPath"])
+        self.assertNotIn("GenBank", self.call("table", kind="plasmid")["table"]["columns"])
+        source = self.workspace / "source.gbk"
+        source.write_text(
+            "LOCUS       TEST                       9 bp    DNA     circular SYN 09-DEC-2026\n"
+            "DEFINITION  Synthetic GenBank file fixture.\n"
+            "ACCESSION   VIEW03\n"
+            "FEATURES             Location/Qualifiers\n"
+            "ORIGIN\n"
+            "        1 atggcttaa\n"
+            "//\n",
+            encoding="utf-8",
+        )
+        before = source.read_bytes()
+        request = {"id": key, "path": str(source), "revision": detail["revision"]}
+        self.call("genbank_attach_source", **request)
+        reopened = LibrarySession(self.workspace, maps=lambda: ())
+        saved = reopened.handle({"action": "detail", "id": key})["detail"]
+        self.assertEqual(saved["genbankPath"], str(source.resolve()))
+        self.assertEqual(saved["fields"], detail["fields"])
+        self.assertIsNone(saved["diagram"])
+        document = reopened.handle({"action": "genbank_document", "id": key, "path": saved["genbankPath"]})
+        self.assertEqual(document["genbankDocument"]["records"][0]["length"], 9)
+        self.assertEqual(source.read_bytes(), before)
+
+        alternate = self.workspace / "alternate.genbank"
+        alternate.write_bytes(before)
+        with self.assertRaisesRegex(ValueError, "library changed"):
+            self.call("genbank_attach_source", **{**request, "path": str(alternate)})
+        self.call("genbank_attach_source", **{**request, "path": str(alternate), "revision": saved["revision"]})
+        self.assertEqual(self.call("detail", id=key)["detail"]["genbankPath"], str(alternate.resolve()))
+        invalid = self.workspace / "empty.gbk"
+        invalid.touch()
+        with self.assertRaisesRegex(ValueError, "no readable GenBank records"):
+            self.call("genbank_attach_source", **{
+                **request, "path": str(invalid), "revision": self.call("catalog")["revision"],
+            })
+        self.assertEqual(self.call("detail", id=key)["detail"]["genbankPath"], str(alternate.resolve()))
+
     def test_genbank_restriction_sites_respect_strand_and_topology(self):
         from Bio import SeqIO
         from Bio.Seq import Seq

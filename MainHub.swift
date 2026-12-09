@@ -1420,14 +1420,6 @@ private struct DesktopWorkspace: View {
                                 send: editor.process, onOutputChanged: { updateCatalog() })
         case .studyOverview, .dossiers, .syntheses, .studies:
             studyBrowser(group: page == .studyOverview ? "" : page?.rawValue ?? "")
-        case .maps:
-            CatalogBrowser(workspace: editor.workspace, sidebarMaxWidth: 245,
-                           load: { try await editor.catalog("plasmids") }) { item in
-                PlasmidDetail(item: item, send: editor.library, openLibraryRecord: openLibraryRecord,
-                              prefersAnnotatedMap: true)
-            }
-        case .genBank:
-            GenBankFilesPage(send: editor.library, openLibraryRecord: openLibraryRecord)
         case .libraryProtocols, .libraryTools, .meltingTemperature,
              .phusionMix, .taqMix, .dpniMix, .pcr, .touchdownPCR, .dpniDigest, .gibson, .goldenGate:
             if page == .libraryTools {

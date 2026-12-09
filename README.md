@@ -169,12 +169,15 @@ line style, marker, and standard-error color where supported. The menu lists
 only included conditions. The **Edit Appearance** button beside an included
 condition under **Conditions** opens the same inspector.
 
-## Plasmid Hub
+## Plasmid records and Sequence Viewer
 
-In **Plasmid maps**, indexed plasmids with GenBank sources open in
-**Annotated Map**. **Original SVG** switches to the indexed diagram. Use
-**Sequence Viewer → Open GenBank File…** for local `.gb`, `.gbk`, or `.genbank`
-files. Circular maps use a numbered base-pair ring, strand-aware feature
+Open **Library Hub → Records → Plasmids** and choose a record. **SVG** shows
+its indexed diagram and **GenBank** opens its sequence. For a new local file,
+save a plasmid record, open its **GenBank** tab, and choose **Attach GenBank
+File…**. Main Hub links to the selected `.gb`, `.gbk`, or `.genbank` file at its
+current location.
+
+Circular maps use a numbered base-pair ring, strand-aware feature
 arrows, and clickable labels. Use **Primer labels** to show or hide primer
 names, or open **Annotation list** to search by name. Drag the circular map
 or scroll the mouse wheel over it to rotate it. Hold **⌘** while scrolling
@@ -269,8 +272,8 @@ local edits across imports and stores them in
   layout choice. **Related records** shows links such as projects and colony
   PCRs. **Actions → Link Record** adds a relationship.
 - **SVG** opens the original indexed diagram for linked plasmids or
-  assemblies. **GenBank** opens the shared Sequence Viewer when the index
-  provides a source file. **Unresolved links only** filters for references that
+  assemblies. **GenBank** opens the Sequence Viewer with an indexed or
+  attached file. **Unresolved links only** filters for references that
   need review.
 - **Actions → Copy Excel Row** copies one tab-delimited row in the target
   sheet's column order. **Export Record as CSV** and **Export Catalog Sheet

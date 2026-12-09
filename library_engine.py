@@ -271,6 +271,26 @@ class LibrarySession:
                 row = (cursor.lastrowid,)
             return annotation_payload(-row[0], feature)
 
+    def attach_genbank_source(self, request):
+        source = Path(request.get("path") or "").expanduser()
+        if not source.is_absolute():
+            raise ValueError("Choose a local GenBank file (.gb, .gbk, or .genbank).")
+        source = source.resolve()
+        read_genbank_document(source)
+        key = catalog_id(request.get("id")).casefold()
+        saved_path = source.relative_to(self.workspace) if source.is_relative_to(self.workspace) else source
+        with self.storage(write=True) as (database, revision, state):
+            if request.get("revision") != revision:
+                raise ValueError("The library changed. Refresh the plasmid record before attaching a file.")
+            records, *_ = self.graph(state)
+            if records.get(key, {}).get("kind") != "plasmid":
+                raise ValueError("Choose a saved plasmid record to attach the GenBank file.")
+            sources = state.setdefault("genbankSources", {})
+            if sources.get(key) != str(saved_path):
+                sources[key] = str(saved_path)
+                self.save(database, revision, state)
+        return {"message": f"Attached {source.name}."}
+
     def handle(self, request):
         action = request["action"]
         if action == "sheets_auth_start":
@@ -292,6 +312,8 @@ class LibrarySession:
             message = self.sync.apply(request.get("token"), request.get("googleCredentials") or {},
                                       request.get("fields") or {})
             return {"message": message}
+        if action == "genbank_attach_source":
+            return self.attach_genbank_source(request)
         if action == "genbank_document":
             path = request.get("path") or ""
             with self.storage() as (database, _, state):
@@ -392,6 +414,7 @@ class LibrarySession:
                 return {"tmFragment": self.fragment_for_tm(key, records, links, issues[key])}
             if action == "detail":
                 record = records[key]
+                genbank_path = state.get("genbankSources", {}).get(key) if record["kind"] == "plasmid" else None
                 upstream, downstream, related = roadmap(key, records, links)
                 relation_options = [{"id": rule.key, "label": rule.label,
                                      "field": rule.field, "allowed": rule.allowed}
@@ -417,6 +440,7 @@ class LibrarySession:
                                    "fields": fields, "origin": " · ".join(dict.fromkeys(filter(None, (
                                        record["origin"], record.get("sourceOrigin"))))), "sheet": record["sheet"],
                                    "row": record["row"], "issues": issues[key], "diagram": diagrams.get(key),
+                                   "genbankPath": str(self.workspace / genbank_path) if genbank_path else None,
                                    "relations": relation_options, "upstream": upstream,
                                    "downstream": downstream, "related": related, "revision": revision,
                                    "editable": bool(record["fields"].get(spec.id_field))}}
