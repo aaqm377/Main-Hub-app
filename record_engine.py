@@ -2,7 +2,6 @@
 
 from dataclasses import asdict
 from hashlib import sha256
-import json
 from uuid import uuid4
 
 from functions.experiment_records.interactive_fit_evidence import (
@@ -34,7 +33,7 @@ from functions.experiment_records.record_editor import (
     write_record_update,
 )
 from functions.experiment_records.research_records import ENTITY_TEMPLATES, RUN_ID
-from setup_strains import ASSOCIATIONS_FILE
+from setup_strains import association_sources_current, read_association_document
 
 
 def _evidence_fields(value, available_figures):
@@ -178,15 +177,7 @@ class RecordSession:
     def _read_strain_associations(self, run_path):
         if run_path.resolve().parent != self.root:
             raise RecordEditError("Select a run from this workspace.")
-        path = run_path / ASSOCIATIONS_FILE
-        if not path.is_file():
-            return None
-        document = json.loads(path.read_text(encoding="utf-8"))
-        if (not isinstance(document, dict) or document.get("schema") != 1 or document.get("run") != run_path.name
-                or not isinstance(document.get("groups"), list)
-                or any(not isinstance(group, dict) for group in document["groups"])):
-            raise RecordEditError("The strain associations belong to a different run or format.")
-        return document
+        return read_association_document(run_path)
 
     @staticmethod
     def _pending_strain_groups(document):
@@ -213,11 +204,8 @@ class RecordSession:
             if not groups:
                 return None
             document = {**document, "groups": groups}
-        for filename, digest_key in (("plate_layout.csv", "plateLayoutSHA256"),
-                                     ("plate_setup.xlsx", "plateSetupSHA256")):
-            source = run_path / filename
-            if not source.is_file() or sha256(source.read_bytes()).hexdigest() != document.get(digest_key):
-                raise RecordEditError("Plate Setup changed after strain review. Recheck the wells before using these links.")
+        if not association_sources_current(run_path, document):
+            raise RecordEditError("Plate Setup changed after strain review. Recheck the wells before using these links.")
         return document
 
     def handle(self, run_path, request):

@@ -20,6 +20,7 @@ struct SetupStrainGroup: Decodable, Identifiable {
     let condition: String
     let reporter: String
     let wells: [Plate]
+    var previousStrains: [String]? = nil
 
     var wellLabel: String {
         wells.map { "Plate \($0.plate) · " + $0.wells.joined(separator: ", ") }.joined(separator: "\n")
@@ -207,6 +208,9 @@ struct SetupStrainTable: View {
                         }
                     }
                 }
+            } else if let previous = group.previousStrains, !previous.isEmpty {
+                Text("Previously linked · " + previous.joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 Button("Verify") { Task { await run(group, action: "strain_verify") } }

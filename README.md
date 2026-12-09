@@ -122,6 +122,9 @@ that host and the complete set of selected plasmids. Select the correct strain
 by ID and freezer location. Use **Add Plasmid…** for a reviewed external
 plasmid or **Create Strain…** to register an unsaved strain when there is no
 match. Save the setup to record the strain links.
+The same matcher is available when editing or cloning a saved setup. Reviewed
+links carry over for unchanged wells unless you choose a new match for the
+condition and reporter pair.
 
 ## Run Hub
 
@@ -131,6 +134,9 @@ Strain and plasmid IDs open their Library records. In **Library Hub →
 Records → Strains**, the **Experiments** tab lists confirmed uses of the
 selected strain. Click a condition to open and highlight it on its physical
 run, including companion runs that share a Markdown record.
+For a condition that needs review, choose **Match Strain…**, verify the match,
+and use **Save Match** to update that condition group. If Plate Setup changed
+outside Main Hub, review and save the current layout before matching.
 
 Open **Run Hub → Record Completion** to find gaps in canonical run Markdown.
 **Needs information** shows runs that have curated figures and still have

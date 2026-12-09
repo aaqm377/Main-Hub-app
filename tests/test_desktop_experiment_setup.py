@@ -1,6 +1,7 @@
 """Exercise the desktop adapter against an independent workspace."""
 
 import os
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -188,6 +189,74 @@ class DesktopExperimentSetupTests(unittest.TestCase):
         renamed = self.root / new_name
         self.assertIn("Desktop reference", (renamed / f"{new_name}.md").read_text())
         self.assertEqual((renamed / "raw_data" / acquisition.name).read_bytes(), b"preserved acquisition")
+
+    def test_match_condition_then_edit_and_clone_historical_run(self):
+        name, yaml = self.create_draft()
+        self.setup("edit_wells", wells=["A1", "A2", "A3"], values={
+            "condition": "Host control", "parameter_1": "Light", "parameter_1_value": "0",
+            "parameter_1_units": "%",
+        })
+        self.setup("edit_wells", wells=["A2", "A3"], values={"parameter_1_value": "100"})
+        library = self.session.strains.library
+        library.handle({
+            "action": "create_table", "kind": "strain", "revision": library.handle({"action": "catalog"})["revision"],
+            "fields": {"Strain Code": "sAQM001", "Host Strain": "MG1655", "Plasmid(s)": "none"},
+        })
+        preview = self.setup("preview", yaml=yaml)
+        path = Path(self.setup("save", token=preview["token"], confirmed=True)["saved"])
+        record = RecordSession(self.workspace)
+        document = record.strain_associations(path)
+        document.pop("setupAssignments")
+        original, pending = document["groups"]
+        original.update(status="linked", strainID="sAQM001", evidence="Historical review")
+        (path / "strain_associations.json").write_text(json.dumps(document))
+        plate = (path / "plate_setup.xlsx").read_bytes()
+        usage = ConditionUsage(record, library)
+
+        # A setup edit loaded before the Record Hub save must reload the changed associations.
+        editing = self.setup("start", mode="edit", source=name, plateCount=1)
+        self.assertEqual(editing["strainGroups"][0]["previousStrains"], ["sAQM001"])
+        self.assertEqual(editing["strainSelections"], {})
+        reviewed = usage.conditions(path)
+        _, row = reviewed["rows"]
+        request = {"revision": reviewed["reviewRevision"], "conditionID": row["id"]}
+        match = {"host": "MG1655", "conditionNone": True}
+        candidates = usage.match_condition(path, {**request, "strainSetup": {
+            "action": "strain_verify", "strainSelection": match,
+        }})
+        self.assertEqual([item["id"] for item in candidates["strainMatches"]], ["sAQM001"])
+        commit = {**request, "strainSetup": {"action": "strain_save",
+                                             "strainSelection": {**match, "strainID": "sAQM001"}}}
+        usage.match_condition(path, commit)
+        with self.assertRaisesRegex(ValueError, "saved conditions changed"):
+            usage.match_condition(path, commit)
+        reviewed = record.strain_associations(path)
+        self.assertEqual(reviewed["groups"][0], original)
+        self.assertEqual(reviewed["groups"][1]["id"], pending["id"])
+        self.assertEqual(reviewed["groups"][1]["status"], "linked")
+        self.assertEqual((path / "plate_setup.xlsx").read_bytes(), plate)
+
+        preview = self.setup("preview", yaml=editing["yaml"])
+        with self.assertRaisesRegex(ValueError, "Reload the run"):
+            self.setup("save", token=preview["token"], confirmed=True, overwriteName=name)
+        editing = self.setup("start", mode="edit", source=name, plateCount=1)
+        self.setup("edit_wells", wells=["A3"], values={"parameter_1_value": "50"})
+        preview = self.setup("preview", yaml=editing["yaml"])
+        self.setup("save", token=preview["token"], confirmed=True, overwriteName=name)
+        groups = record.strain_associations(path)["groups"]
+        self.assertEqual(groups[0], original)
+        self.assertEqual(groups[1]["wells"][0]["wells"], ["A2"])
+        self.assertEqual(groups[2]["status"], "needsReview")
+
+        clone = self.setup("start", mode="clone", source=name, date="261122", family="",
+                           plateFormat=12, plateCount=1, plateType="Exposure")
+        self.assertEqual(clone["strainGroups"][0]["previousStrains"], ["sAQM001"])
+        preview = self.setup("preview", yaml=clone["yaml"], strainSelections=clone["strainSelections"])
+        cloned_path = Path(self.setup("save", token=preview["token"], confirmed=True)["saved"])
+        clones = record.strain_associations(cloned_path)["groups"]
+        self.assertEqual([group["status"] for group in clones], ["linked", "linked", "needsReview"])
+        self.assertIn(name, clones[0]["evidence"])
+        self.assertEqual(record.strain_associations(path)["groups"], groups)
 
     def test_standalone_yaml_and_processing_preflight(self):
         name, yaml = self.create_draft()

@@ -154,6 +154,8 @@ class Session:
             record = request["record"]
             if record["action"] == "conditions":
                 return {"conditions": self.conditions.conditions(run.path)}
+            if record["action"] == "match_condition":
+                return {"strainSetup": self.conditions.match_condition(run.path, record)}
             result = self.records.handle(run.path, record)
             if record["action"] == "markdown_preview":
                 result = {"html": render_markdown_preview(

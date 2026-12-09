@@ -12,6 +12,8 @@ struct ExperimentRecordRequest: Encodable {
     var confirmed: Bool?
     var source: String?
     var caption: String?
+    var conditionID: String?
+    var strainSetup: SetupRequest?
 }
 
 struct ExperimentRecordChanges: Encodable, Equatable {
@@ -94,6 +96,7 @@ struct ExperimentRecordReply: Decodable {
     let html: String?
     let strainAssociations: RecordStrainAssociations?
     let conditions: RunConditions?
+    let strainSetup: SetupReply?
 }
 
 private enum RecordPage: String, CaseIterable {

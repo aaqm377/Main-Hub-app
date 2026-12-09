@@ -5,7 +5,10 @@ from hashlib import sha256
 import json
 
 from library_catalog import catalog_id, plasmid_display_name
-from setup_strains import ROLES, layout_condition_groups, pair_id
+from setup_strains import (
+    ASSOCIATION_SOURCES, ROLES, SetupStrains, association_lock, association_revision, layout_condition_groups,
+    pair_id, review_association_group, store_associations,
+)
 
 
 def _blank(fields):
@@ -21,7 +24,7 @@ def _condition_row(group):
 
 def _plasmids(group, document, membership, records):
     roles_by_id = {}
-    assignment = document.get("setupAssignments", {}).get(pair_id(group["condition"]), {})
+    assignment = group.get("assignment") or document.get("setupAssignments", {}).get(pair_id(group["condition"]), {})
     has_saved_roles = assignment.get("strainID") == group["strainID"]
     if has_saved_roles:
         for role in ROLES:
@@ -41,8 +44,18 @@ class ConditionUsage:
     def __init__(self, records, library):
         self.records = records
         self.library = library
+        self.strains = SetupStrains(records.workspace, library=library)
+
+    @staticmethod
+    def _layout_groups(path):
+        layout = path / "plate_layout.csv"
+        if not layout.is_file():
+            return []
+        return [{**group, "status": "noStrain" if _blank(group["condition"]) else "needsReview", "evidence": ""}
+                for _, group in layout_condition_groups(layout, include_legacy=True)]
 
     def conditions(self, path):
+        revision = association_revision(path) if all((path / name).is_file() for name in ASSOCIATION_SOURCES) else None
         warning = None
         try:
             document = self.records.strain_associations(path)
@@ -51,12 +64,12 @@ class ConditionUsage:
             warning = str(error)
 
         if document is None:
-            layout = path / "plate_layout.csv"
-            groups = [group for _, group in layout_condition_groups(layout, include_legacy=True)] if layout.is_file() else []
+            groups = self._layout_groups(path)
             if warning and groups:
                 warning += " Showing the last normalized plate layout."
             return {"rows": [{**_condition_row(group), "status": "needsReview", "plasmids": []}
-                             for group in groups if not _blank(group["condition"])], "warning": warning}
+                             for group in groups if not _blank(group["condition"])],
+                    "warning": warning, "reviewRevision": revision if warning is None else None}
 
         with self.library.storage() as (_, _, library_state):
             records, links, issues, *_ = self.library.graph(library_state)
@@ -82,7 +95,39 @@ class ConditionUsage:
                 elif any(issue["field"] == "Plasmid(s)" for issue in issues[key]):
                     row["note"] = "The Library strain has unresolved plasmid references."
             rows.append(row)
-        return {"rows": rows, "warning": warning}
+        return {"rows": rows, "warning": warning, "reviewRevision": revision}
+
+    def match_condition(self, path, request):
+        with association_lock(path):
+            if (not all((path / name).is_file() for name in ASSOCIATION_SOURCES)
+                    or request.get("revision") != association_revision(path)):
+                raise ValueError("The saved conditions changed. Refresh Conditions and try again.")
+            document = self.records.strain_associations(path)
+            if document is None:
+                document = {"groups": self._layout_groups(path)}
+            identifier = request["conditionID"]
+            groups = document["groups"]
+            for index, group in enumerate(groups):
+                if _condition_row(group)["id"] == identifier:
+                    break
+            else:
+                raise ValueError("This condition is no longer in the saved layout.")
+            source = group["condition"]
+            if group["status"] != "needsReview" or _blank(source):
+                raise ValueError("This condition no longer needs a strain review.")
+            fields = {role: source.get(role, "") for role in ROLES}
+            action = request["strainSetup"]
+            if action["action"] != "strain_save":
+                return self.strains.handle(action, fields, path.name)
+            selection = action.get("strainSelection") or {}
+            if not (selection.get("strainID") or selection.get("noStrain")):
+                raise ValueError("Select a verified strain or mark this condition No strain before saving.")
+            checked = self.strains.choices({identifier: fields}, {identifier: selection})
+            if request["revision"] != association_revision(path):
+                raise ValueError("The saved conditions changed. Refresh Conditions and try again.")
+            groups[index] = review_association_group(group, checked[identifier])
+            store_associations(path, document)
+            return {}
 
     def experiments(self, strain, paths):
         key = catalog_id(strain).casefold()

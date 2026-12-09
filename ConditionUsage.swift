@@ -9,6 +9,7 @@ struct RunConditionTarget: Equatable {
 struct RunConditions: Decodable {
     let rows: [ConditionRow]
     let warning: String?
+    let reviewRevision: String?
 }
 
 struct StrainExperiments: Decodable {
@@ -79,6 +80,19 @@ struct RunConditionTable: View {
 
     @State private var result: RunConditions?
     @State private var error: String?
+    @State private var match: Match?
+    @State private var savedMatches = 0
+
+    private struct Match: Identifiable {
+        let row: ConditionRow
+        let revision: String
+        var id: String { row.id }
+    }
+
+    private struct LoadKey: Equatable {
+        let refresh: Int
+        let savedMatches: Int
+    }
 
     private let columns = [("Condition", 145.0), ("Reporter", 142.0), ("Strain", 130.0),
                            ("Plasmids", 225.0), ("Parameters", 175.0), ("Setup", 130.0), ("Plate and wells", 175.0)]
@@ -110,13 +124,19 @@ struct RunConditionTable: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: refresh) {
+        .task(id: LoadKey(refresh: refresh, savedMatches: savedMatches)) {
             error = nil
             do {
                 let reply = try await send(ExperimentRecordRequest(action: "conditions", run: run))
                 if !Task.isCancelled { result = reply.conditions }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+        .sheet(item: $match) { match in
+            ConditionStrainReview(run: run, row: match.row, revision: match.revision, send: send) {
+                savedMatches += 1
+                self.match = nil
             }
         }
     }
@@ -140,6 +160,10 @@ struct RunConditionTable: View {
                                     Text("No strain").foregroundStyle(.secondary)
                                 } else {
                                     Text("Needs review").foregroundStyle(.orange)
+                                    if let revision = result?.reviewRevision {
+                                        Button("Match Strain…") { match = Match(row: row, revision: revision) }
+                                            .buttonStyle(.link)
+                                    }
                                 }
                                 if let note = row.note { Text(note).font(.caption).foregroundStyle(.secondary) }
                             }.conditionColumn(width: columns[2].1)
@@ -182,6 +206,62 @@ struct RunConditionTable: View {
             Button(action: open) { Text(label).multilineTextAlignment(.leading) }.buttonStyle(.link)
         } else {
             Text(label)
+        }
+    }
+}
+
+private struct ConditionStrainReview: View {
+    let run: String
+    let row: ConditionRow
+    let revision: String
+    let send: (ExperimentRecordRequest) async throws -> ExperimentRecordReply
+    let onSaved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selections: [String: SetupStrainSelection] = [:]
+    @State private var saving = false
+    @State private var error: String?
+
+    private var group: SetupStrainGroup {
+        SetupStrainGroup(id: row.id, condition: row.condition["condition", default: ""],
+                         reporter: row.condition["reporter", default: ""],
+                         wells: row.wells.map { .init(plate: $0.plate, wells: $0.wells) })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Match Strain").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(run).font(.caption.monospaced()).foregroundStyle(.secondary)
+            if !row.parameters.isEmpty { Text(row.parameters).font(.callout).textSelection(.enabled) }
+            SetupStrainTable(groups: [group], selections: $selections, send: request)
+                .disabled(saving)
+            if let error { Text(error).foregroundStyle(.orange) }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.disabled(saving)
+                Button("Save Match") { Task { await save() } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(saving || (selections[row.id]?.strainID == nil && selections[row.id]?.noStrain != true))
+            }
+        }.padding(18).frame(idealWidth: 850).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func request(_ setup: SetupRequest) async throws -> SetupReply {
+        let reply = try await send(ExperimentRecordRequest(action: "match_condition", run: run, revision: revision,
+                                                          conditionID: row.id, strainSetup: setup))
+        return reply.strainSetup ?? SetupReply()
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        error = nil
+        do {
+            _ = try await request(SetupRequest(action: "strain_save", strainGroup: row.id,
+                                               strainSelection: selections[row.id]))
+            onSaved()
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }

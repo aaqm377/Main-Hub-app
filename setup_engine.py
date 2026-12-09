@@ -1,5 +1,6 @@
 """Native setup draft commands using Main Hub's workbook and YAML services."""
 
+from contextlib import nullcontext
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,7 +30,10 @@ from functions.main_hub.setup_persistence import SETUP_FILES
 from functions.main_hub.setup_session import (
     add_setup_plate, initialize_setup, prepare_setup_save, remove_selected_setup_plate,
 )
-from setup_strains import ASSOCIATIONS_FILE, SetupStrains, groups_for, read_setup_assignments, write_associations
+from setup_strains import (
+    ASSOCIATIONS_FILE, SetupStrains, association_lock, build_association_snapshot, groups_for, pair_id,
+    store_associations, write_associations,
+)
 
 
 MG1655_WT_PRESET = {
@@ -51,7 +55,8 @@ class SetupSession:
         self.original = None
         self.standalone_config = None
         self.strains = SetupStrains(workspace)
-        self.strain_enabled = True
+        self.association_snapshot = None
+        self.initial_strain_selections = {}
 
     def handle(self, request):
         action = request["action"]
@@ -102,8 +107,9 @@ class SetupSession:
                 with TemporaryDirectory() as tmp:
                     preview = build_plate_setup_preview(result.draft, preview_root=tmp)
                     yaml_text = (preview.workbook_path.parent / "master_config.yaml").read_text()
-            self.begin_draft(result.draft)
-            return {**self.layout(), "conditionRows": result.condition_plan_rows, "yaml": yaml_text}
+            self.begin_draft(result.draft, source=source.path if source and request["mode"] == "clone" else None)
+            return {**self.layout(), "conditionRows": result.condition_plan_rows, "yaml": yaml_text,
+                    "strainSelections": self.initial_strain_selections}
         if action in {"open_config", "build_config", "review_config", "save_config"}:
             return self.configure_saved_run(request)
 
@@ -129,11 +135,13 @@ class SetupSession:
                 raise ValueError("Review the proposed rename first.")
             _, plan = self.rename_preview
             self.rename_preview = None
-            assignments, current = read_setup_assignments(plan.source)
-            renamed = rename_run(plan, confirmed_name=request.get("overwriteName", ""),
-                                 confirmed=request.get("confirmed", False), project_root=self.workspace)
-            if current and (renamed.run_path / ASSOCIATIONS_FILE).is_file():
-                write_associations(renamed.run_path, assignments)
+            with association_lock(plan.source):
+                self.check_edit_original()
+                snapshot = build_association_snapshot(plan.source)
+                renamed = rename_run(plan, confirmed_name=request.get("overwriteName", ""),
+                                     confirmed=request.get("confirmed", False), project_root=self.workspace)
+                if snapshot:
+                    store_associations(renamed.run_path, snapshot[0])
             return {**self.load_edit(renamed.run_path), "renamed": renamed.run_path.name,
                     "message": f"Renamed {renamed.previous_name}. Backup: {renamed.backup_path}"}
         if action == "build_yaml":
@@ -157,7 +165,7 @@ class SetupSession:
                     for row in sheet.rows], "fills": [list(row.values()) for row in sheet.fills]}
                     for sheet in preview.sheets]
             token = uuid4().hex
-            choices = self.strains.choices(groups_for(self.draft), request.get("strainSelections") or {}) if self.strain_enabled else None
+            choices = self.strains.choices(groups_for(self.draft), request.get("strainSelections") or {})
             self.review = (token, preview, config, yaml_text, request.get("conditionRows", []), choices)
             return {"token": token, "sheets": sheets}
         if action == "save":
@@ -165,24 +173,29 @@ class SetupSession:
                 raise ValueError("Review a current workbook preview before saving.")
             _, preview, config, yaml_text, rows, choices = self.review
             is_edit = self.draft.mode == "edit"
-            if is_edit:
-                self.check_edit_original()
             spec = prepare_setup_save(
                 draft=self.draft, workbook_preview=preview, confirmed=request.get("confirmed", False),
                 overwrite_name=request.get("overwriteName", ""), edit_config_draft=config,
                 edit_config_text=yaml_text, new_config_draft=config, new_config_text=yaml_text,
             )
-            if choices:
-                self.strains.choices(groups_for(self.draft), choices)
-            saved = save_integrated_setup(self.draft, experiment_root=self.root,
-                                           master_config_text=spec.master_config_text or yaml_text,
-                                           condition_plan_rows=rows, overwrite_existing=spec.overwrite_existing)
-            if choices is not None:
-                write_associations(saved.run_path, choices)
+            lock = association_lock(self.draft.source_path) if is_edit else nullcontext()
+            with lock:
+                if is_edit:
+                    self.check_edit_original()
+                if choices:
+                    self.strains.choices(groups_for(self.draft), choices)
+                saved = save_integrated_setup(self.draft, experiment_root=self.root,
+                                               master_config_text=spec.master_config_text or yaml_text,
+                                               condition_plan_rows=rows, overwrite_existing=spec.overwrite_existing)
+                changed = {key for key in self.initial_strain_selections.keys() | choices.keys()
+                           if choices.get(key) != self.initial_strain_selections.get(key)}
+                write_associations(saved.run_path, choices, snapshot=self.association_snapshot, changed=changed)
             self.review = None
             self.rename_preview = None
             if is_edit:
                 self.original = self.saved_setup_signature(saved.run_path)
+                self.association_snapshot = build_association_snapshot(saved.run_path)
+                self.initial_strain_selections = choices
             return {"saved": str(saved.run_path)}
         raise ValueError(f"Unknown setup action: {action}")
 
@@ -236,30 +249,23 @@ class SetupSession:
             raise ValueError("\n".join(f"{issue.path}: {issue.message}" for issue in preview.issues
                                        if issue.severity == "error"))
 
-    def begin_draft(self, draft, original=None):
+    def begin_draft(self, draft, original=None, *, source=None):
         self.draft = draft
         self.review = self.clipboard = self.rename_preview = None
         self.original = original
-        self.strain_enabled = True
+        self.association_snapshot = build_association_snapshot(source) if source else None
+        document = self.association_snapshot[0] if self.association_snapshot else {}
+        groups = groups_for(draft)
+        self.initial_strain_selections = {key: choice for key, choice in document.get("setupAssignments", {}).items()
+                                          if key in groups}
 
     def strain_action(self, action, request):
-        if not self.strain_enabled:
-            raise ValueError("This run has historical strain associations in Record Completion.")
         if action == "strain_catalog":
-            return {"strainPlasmids": self.strains.catalog()}
+            return self.strains.handle(request, None, self.draft.experiment_name)
         group = groups_for(self.draft).get(request.get("strainGroup"))
         if group is None:
             raise ValueError("This condition is no longer in the plate layout.")
-        selection = request.get("strainSelection") or {}
-        if action == "strain_verify":
-            return {"strainMatches": self.strains.verify(group, selection)}
-        if action == "strain_create":
-            code = self.strains.create_strain(group, selection, self.draft.experiment_name)
-            return {"createdLibraryID": code}
-        if action == "strain_add_plasmid":
-            code = self.strains.add_plasmid(request.get("values") or {})
-            return {"createdLibraryID": code, "strainPlasmids": self.strains.catalog()}
-        raise ValueError("Unknown strain association action.")
+        return self.strains.handle(request, group, self.draft.experiment_name)
 
     def load_edit(self, path):
         original = self.saved_setup_signature(path)
@@ -268,21 +274,14 @@ class SetupSession:
                                   experiment_root=self.root)
         if original != self.saved_setup_signature(path):
             raise ValueError("The saved setup changed during loading. Load the run again.")
-        self.begin_draft(result.draft, original)
-        selections, current = read_setup_assignments(path)
-        self.strain_enabled = selections is not None
-        if self.strain_enabled:
-            groups = groups_for(self.draft)
-            selections = {group: choice if current else
-                          {k: v for k, v in choice.items() if k not in {"strainID", "noStrain"}}
-                          for group, choice in selections.items() if group in groups}
+        self.begin_draft(result.draft, original, source=path)
         return {**self.layout(), "conditionRows": result.condition_plan_rows, "yaml": result.config_text,
-                "strainSelections": selections if self.strain_enabled else None}
+                "strainSelections": self.initial_strain_selections}
 
     @staticmethod
     def saved_setup_signature(path):
         return tuple(sha256((path / name).read_bytes()).digest() if (path / name).is_file() else None
-                     for name in (*SETUP_FILES, f"{path.name}.md", ASSOCIATIONS_FILE))
+                     for name in (*SETUP_FILES, f"{path.name}.md", "plate_layout.csv", ASSOCIATIONS_FILE))
 
     def check_edit_original(self):
         if self.draft.mode != "edit":
@@ -338,8 +337,15 @@ class SetupSession:
 
     def layout(self):
         draft = self.draft
-        return {"name": draft.experiment_name, "mode": draft.mode, "strainGroups": list(groups_for(draft).values())
-                if self.strain_enabled else None, "plates": [
+        groups = groups_for(draft)
+        if self.association_snapshot:
+            for linked in self.association_snapshot[0]["groups"]:
+                group = groups.get(pair_id(linked["condition"]))
+                if group and linked.get("status") == "linked":
+                    codes = group.setdefault("previousStrains", [])
+                    if linked["strainID"] not in codes:
+                        codes.append(linked["strainID"])
+        return {"name": draft.experiment_name, "mode": draft.mode, "strainGroups": list(groups.values()), "plates": [
             {"number": number, "kind": kind, "cells": plate_widget_cells(draft, number)}
             for number, kind in enumerate(draft.plate_types, 1)
         ]}

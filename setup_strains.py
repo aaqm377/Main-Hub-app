@@ -1,7 +1,9 @@
 """Match setup condition pairs to Library strains and save the resulting well links."""
 
 from collections import defaultdict
+from contextlib import contextmanager
 import csv
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -18,6 +20,7 @@ DETAILS = (
     *ROLES, "selection", "parameter_1", "parameter_1_value", "parameter_1_units",
     "parameter_2", "parameter_2_value", "parameter_2_units", "control", "reference",
 )
+ASSOCIATION_SOURCES = {"plate_layout.csv": "plateLayoutSHA256", "plate_setup.xlsx": "plateSetupSHA256"}
 
 
 def pair_id(row):
@@ -97,6 +100,20 @@ class SetupStrains:
             records, links, issues, *_ = self.library.graph(state)
             return self._matches(group, selection, records, links, issues)
 
+    def handle(self, request, group, run):
+        action = request["action"]
+        if action == "strain_catalog":
+            return {"strainPlasmids": self.catalog()}
+        selection = request.get("strainSelection") or {}
+        if action == "strain_verify":
+            return {"strainMatches": self.verify(group, selection)}
+        if action == "strain_create":
+            return {"createdLibraryID": self.create_strain(group, selection, run)}
+        if action == "strain_add_plasmid":
+            code = self.add_plasmid(request.get("values") or {})
+            return {"createdLibraryID": code, "strainPlasmids": self.catalog()}
+        raise ValueError("Unknown strain association action.")
+
     def choices(self, groups, payload):
         """Recheck finalized choices before preview and before setup save."""
         with self.library.storage() as (_, _, state):
@@ -147,22 +164,39 @@ class SetupStrains:
         return code
 
 
-def read_setup_assignments(run_path):
+@contextmanager
+def association_lock(run_path):
+    with (run_path / ".strain_associations.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def read_association_document(run_path):
     sidecar = run_path / ASSOCIATIONS_FILE
-    if not sidecar.exists():
-        return {}, True
-    try:
-        document = json.loads(sidecar.read_text(encoding="utf-8"))
-        assignments = document.get("setupAssignments")
-        if not isinstance(assignments, dict) or document.get("schema") != 1 or document.get("run") != run_path.name:
-            return None, False
-    except (OSError, ValueError, AttributeError):
-        return None, False
-    for filename, key in (("plate_setup.xlsx", "plateSetupSHA256"), ("plate_layout.csv", "plateLayoutSHA256")):
+    if not sidecar.is_file():
+        return None
+    document = json.loads(sidecar.read_text(encoding="utf-8"))
+    if (not isinstance(document, dict) or document.get("schema") != 1 or document.get("run") != run_path.name
+            or not isinstance(document.get("groups"), list)
+            or any(not isinstance(group, dict) for group in document["groups"])):
+        raise ValueError("The strain associations belong to a different run or format.")
+    return document
+
+
+def association_sources_current(run_path, document):
+    for filename, key in ASSOCIATION_SOURCES.items():
         source = run_path / filename
         if not source.is_file() or sha256(source.read_bytes()).hexdigest() != document.get(key):
-            return assignments, False
-    return assignments, True
+            return False
+    return True
+
+
+def build_association_snapshot(run_path):
+    document = read_association_document(run_path)
+    if document is None or not association_sources_current(run_path, document):
+        return None
+    layout = layout_condition_groups(run_path / "plate_layout.csv", include_legacy=True)
+    return document, _well_conditions(layout)
 
 
 def layout_condition_groups(layout, *, include_legacy=False):
@@ -189,30 +223,75 @@ def layout_condition_groups(layout, *, include_legacy=False):
     }) for number, ((key, details), plates) in enumerate(buckets.items(), 1)]
 
 
-def write_associations(run_path, assignments):
-    layout = run_path / "plate_layout.csv"
-    workbook = run_path / "plate_setup.xlsx"
-    buckets = layout_condition_groups(layout)
+def _well_coordinates(group):
+    return {(plate["plate"], well) for plate in group["wells"] for well in plate["wells"]}
+
+
+def _well_conditions(groups):
+    return {(plate["plate"], well): (group["condition"], plate["role"], plate["sheet"])
+            for _, group in groups for plate in group["wells"] for well in plate["wells"]}
+
+
+def _subset(group, coordinates):
+    plates = []
+    for plate in group["wells"]:
+        if wells := [well for well in plate["wells"] if (plate["plate"], well) in coordinates]:
+            plates.append({**plate, "wells": wells})
+    return {**group, "wells": plates} if plates else None
+
+
+def _association_group(group, choice, evidence):
+    updated = {key: value for key, value in group.items()
+               if key not in {"reason", "candidateStrainID", "strainID", "assignment"}}
+    condition = group["condition"]
+    if strain := choice.get("strainID"):
+        updated.update(status="linked", evidence=evidence, strainID=strain, assignment=choice)
+    elif choice.get("noStrain") or (condition.get("condition", "").casefold() == "blank"
+                                   and not condition.get("reporter")):
+        updated.update(status="noStrain", evidence=evidence)
+    else:
+        updated.update(status="needsReview", evidence="", reason="Verify the strain for this condition.")
+    return updated
+
+
+def write_associations(run_path, assignments, *, snapshot=None, changed=()):
+    buckets = layout_condition_groups(run_path / "plate_layout.csv", include_legacy=True)
     if set(assignments) - {key for key, _ in buckets}:
         raise ValueError("Saved Plate Setup did not contain every associated condition.")
+    previous = {}
     groups = []
+    covered = set()
+    if snapshot is not None:
+        previous, old_wells = snapshot
+        new_wells = _well_conditions(buckets)
+        same = {well for well, detail in new_wells.items()
+                if detail == old_wells.get(well) and pair_id(detail[0]) not in changed}
+        for group in previous["groups"]:
+            # A renamed or edited layout may keep only a subset of a reviewed group's wells.
+            if saved := _subset(group, same - covered):
+                covered.update(_well_coordinates(saved))
+                if previous.get("run") != run_path.name and saved["status"] == "linked":
+                    saved["evidence"] = f"Cloned from {previous['run']}. {saved.get('evidence', '')}".strip()
+                groups.append(saved)
+    next_id = max((int(group["id"]) for group in groups if group["id"].isdigit()), default=0) + 1
     for key, group in buckets:
+        group = _subset(group, _well_coordinates(group) - covered)
+        if group is None:
+            continue
         choice = assignments.get(key, {})
-        strain = choice.get("strainID")
-        condition = group["condition"]
-        no_strain = choice.get("noStrain") or (condition.get("condition", "").casefold() == "blank"
-                                              and not condition.get("reporter"))
-        group["status"] = "linked" if strain else "noStrain" if no_strain else "needsReview"
-        group["evidence"] = "Verified during Plate Layout setup." if strain else ""
-        if strain:
-            group["strainID"] = strain
-        elif not no_strain:
-            group["reason"] = "Verify the strain for this condition in Plate Layout."
-        groups.append(group)
-    document = {"schema": 1, "run": run_path.name,
-                "plateLayoutSHA256": sha256(layout.read_bytes()).hexdigest(),
-                "plateSetupSHA256": sha256(workbook.read_bytes()).hexdigest(),
-                "groups": groups, "setupAssignments": assignments}
+        group["id"] = str(next_id)
+        next_id += 1
+        groups.append(_association_group(group, choice, "Verified during Plate Layout setup." if choice else ""))
+    document = {**previous, "groups": groups, "setupAssignments": assignments}
+    if previous.get("run") != run_path.name:
+        document.pop("reviewSource", None)
+    store_associations(run_path, document)
+
+
+def store_associations(run_path, document):
+    document = {**document, "schema": 1, "run": run_path.name,
+                **{key: sha256((run_path / filename).read_bytes()).hexdigest()
+                   for filename, key in ASSOCIATION_SOURCES.items()}}
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=run_path,
                             prefix=".strain-associations-", delete=False) as file:
         temporary = file.name
@@ -224,3 +303,13 @@ def write_associations(run_path, assignments):
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
+
+
+def association_revision(run_path):
+    return ":".join(sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+                    for path in (run_path / name for name in (*ASSOCIATION_SOURCES, ASSOCIATIONS_FILE)))
+
+
+def review_association_group(group, choice):
+    return {**_association_group(group, choice, "Reviewed in Experiment Record."),
+            "reviewStatus": "Reviewed in Experiment Record"}
