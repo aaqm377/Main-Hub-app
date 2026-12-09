@@ -62,6 +62,40 @@ class DesktopExperimentSetupTests(unittest.TestCase):
                 "control": "negative", "reference": "fold", "replicate": replicate,
             })
 
+    def test_plate_layout_host_is_saved_before_a_strain_is_matched(self):
+        name, yaml = self.create_draft()
+        self.setup("edit_wells", wells=["A1", "A2"], values={"condition": "Treatment", "reporter": "Reporter"})
+        self.setup("edit_wells", wells=["A2"], values={"parameter_1_value": "100"})
+        self.setup("edit_wells", wells=["A3"], preset="mg1655_wt")
+        self.setup("edit_wells", wells=["B1"], values={"condition": "Host only"})
+        result = self.setup("edit_wells", wells=["B2"], values={"condition": "Unset"})
+        keys = {group["condition"]: group["id"] for group in result["strainGroups"]}
+        library = self.session.strains.library
+        for code, host in (("sAQM001", "Custom Host"), ("sAQM002", "mg1655")):
+            library.handle({
+                "action": "create_table", "kind": "strain",
+                "revision": library.handle({"action": "catalog"})["revision"],
+                "fields": {"Strain Code": code, "Host Strain": host, "Plasmid(s)": "none"},
+            })
+        hosts = self.setup("strain_catalog")["strainHosts"]
+        self.assertIn("Custom Host", hosts)
+        self.assertIn("NEB Stable", hosts)
+        self.assertEqual([host for host in hosts if host.casefold() == "mg1655"], ["MG1655"])
+        choices = {keys["Treatment"]: {"host": "Custom Host"}, keys["Host only"]: {"host": "DH10B", "noStrain": True}}
+        review = self.setup("preview", yaml=yaml, strainSelections=choices)
+        path = Path(self.setup("save", token=review["token"], confirmed=True)["saved"])
+        records = RecordSession(self.workspace)
+        usage = ConditionUsage(records, library)
+        self.assertEqual([(row["condition"]["condition"], row.get("host"), row["status"])
+                          for row in usage.conditions(path)["rows"]], [
+            ("Treatment", "Custom Host", "needsReview"), ("Treatment", "Custom Host", "needsReview"),
+            ("MG1655 WT", "MG1655", "needsReview"), ("Host only", "DH10B", "noStrain"),
+            ("Unset", None, "needsReview"),
+        ])
+        edit = self.setup("start", mode="edit", source=name, plateCount=1)
+        self.assertEqual(edit["strainSelections"][keys["Treatment"]], {"host": "Custom Host"})
+        self.assertEqual(edit["strainSelections"][keys["Host only"]], choices[keys["Host only"]])
+
     def test_verify_strains_and_open_saved_plate_associations(self):
         name, yaml = self.create_draft()
         self.setup("edit_wells", wells=["A1", "A2", "B3"], values={

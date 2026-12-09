@@ -26,7 +26,6 @@ struct ConditionRow: Decodable, Identifiable {
     struct Strain: Decodable {
         let id: String
         let code: String
-        let host: String?
         let available: Bool
     }
 
@@ -40,6 +39,7 @@ struct ConditionRow: Decodable, Identifiable {
     let id: String
     let condition: [String: String]
     let wells: [RecordStrainAssociations.Plate]
+    let host: String?
     let strain: Strain?
     let status: String?
     let plasmids: [Plasmid]?
@@ -94,7 +94,7 @@ struct RunConditionTable: View {
         let savedMatches: Int
     }
 
-    private let columns = [("Condition", 145.0), ("Reporter", 142.0), ("Strain", 130.0),
+    private let columns = [("Condition", 145.0), ("Reporter", 142.0), ("Host", 125.0), ("Strain", 130.0),
                            ("Plasmids", 225.0), ("Parameters", 175.0), ("Setup", 130.0), ("Plate and wells", 175.0)]
 
     var body: some View {
@@ -133,10 +133,15 @@ struct RunConditionTable: View {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
-        .sheet(item: $match) { match in
-            ConditionStrainReview(run: run, row: match.row, revision: match.revision, send: send) {
-                savedMatches += 1
-                self.match = nil
+        .background {
+            GeometryReader { workspace in
+                Color.clear.sheet(item: $match) { match in
+                    ConditionStrainReview(run: run, row: match.row, revision: match.revision, send: send) {
+                        savedMatches += 1
+                        self.match = nil
+                    }
+                    .frame(width: workspace.size.width, height: workspace.size.height)
+                }
             }
         }
     }
@@ -150,12 +155,10 @@ struct RunConditionTable: View {
                         GridRow {
                             conditionCell(row.name, width: columns[0].1)
                             conditionCell(row.reporter, width: columns[1].1)
+                            conditionCell(row.host ?? "", width: columns[2].1)
                             VStack(alignment: .leading, spacing: 3) {
                                 if let strain = row.strain {
                                     catalogLink(strain.code, available: strain.available) { openLibraryRecord(strain.id) }
-                                    if let host = strain.host, !host.isEmpty {
-                                        Text(host).foregroundStyle(.secondary)
-                                    }
                                 } else if row.status == "noStrain" {
                                     Text("No strain").foregroundStyle(.secondary)
                                 } else {
@@ -166,7 +169,7 @@ struct RunConditionTable: View {
                                     }
                                 }
                                 if let note = row.note { Text(note).font(.caption).foregroundStyle(.secondary) }
-                            }.conditionColumn(width: columns[2].1)
+                            }.conditionColumn(width: columns[3].1)
                             VStack(alignment: .leading, spacing: 4) {
                                 if let plasmids = row.plasmids, !plasmids.isEmpty {
                                     ForEach(plasmids) { plasmid in
@@ -179,10 +182,10 @@ struct RunConditionTable: View {
                                 } else {
                                     Text("—").foregroundStyle(.secondary)
                                 }
-                            }.conditionColumn(width: columns[3].1)
-                            conditionCell(row.parameters, width: columns[4].1)
-                            conditionCell(row.setup, width: columns[5].1)
-                            conditionWells(row, width: columns[6].1)
+                            }.conditionColumn(width: columns[4].1)
+                            conditionCell(row.parameters, width: columns[5].1)
+                            conditionCell(row.setup, width: columns[6].1)
+                            conditionWells(row, width: columns[7].1)
                         }
                         .background(target?.run == run && target?.condition == row.id
                                     ? Color.accentColor.opacity(0.16) : Color.clear)
@@ -225,16 +228,22 @@ private struct ConditionStrainReview: View {
     private var group: SetupStrainGroup {
         SetupStrainGroup(id: row.id, condition: row.condition["condition", default: ""],
                          reporter: row.condition["reporter", default: ""],
-                         wells: row.wells.map { .init(plate: $0.plate, wells: $0.wells) })
+                         wells: row.wells.map { .init(plate: $0.plate, wells: $0.wells) },
+                         host: row.host)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Match Strain").font(.headline).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Match Strain").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Text(run).font(.caption.monospaced()).foregroundStyle(.secondary)
-            if !row.parameters.isEmpty { Text(row.parameters).font(.callout).textSelection(.enabled) }
-            SetupStrainTable(groups: [group], selections: $selections, send: request)
-                .disabled(saving)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !row.parameters.isEmpty { Text(row.parameters).font(.callout).textSelection(.enabled) }
+                    SetupStrainTable(groups: [group], selections: $selections, send: request, asForm: true)
+                        .disabled(saving)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
             if let error { Text(error).foregroundStyle(.orange) }
             HStack {
                 Spacer()
@@ -243,7 +252,7 @@ private struct ConditionStrainReview: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(saving || (selections[row.id]?.strainID == nil && selections[row.id]?.noStrain != true))
             }
-        }.padding(18).frame(idealWidth: 850).fixedSize(horizontal: false, vertical: true)
+        }.padding(22)
     }
 
     private func request(_ setup: SetupRequest) async throws -> SetupReply {

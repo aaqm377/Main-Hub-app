@@ -165,7 +165,13 @@ class SetupSession:
                     for row in sheet.rows], "fills": [list(row.values()) for row in sheet.fills]}
                     for sheet in preview.sheets]
             token = uuid4().hex
-            choices = self.strains.choices(groups_for(self.draft), request.get("strainSelections") or {})
+            groups = groups_for(self.draft)
+            selections = dict(request.get("strainSelections") or {})
+            if self.draft.mode == "new":
+                for key, group in groups.items():
+                    if group["condition"] == MG1655_WT_PRESET["condition"] and not group["reporter"]:
+                        selections.setdefault(key, {"host": "MG1655", "conditionNone": True})
+            choices = self.strains.choices(groups, selections)
             self.review = (token, preview, config, yaml_text, request.get("conditionRows", []), choices)
             return {"token": token, "sheets": sheets}
         if action == "save":

@@ -22,6 +22,7 @@ struct SetupStrainGroup: Decodable, Identifiable {
     let reporter: String
     let wells: [Plate]
     var previousStrains: [String]? = nil
+    var host: String? = nil
 
     var wellLabel: String {
         wells.map { "Plate \($0.plate) · " + $0.wells.joined(separator: ", ") }.joined(separator: "\n")
@@ -65,8 +66,10 @@ struct SetupStrainTable: View {
     let groups: [SetupStrainGroup]
     @Binding var selections: [String: SetupStrainSelection]
     let send: (SetupRequest) async throws -> SetupReply
+    var asForm = false
 
     @State private var plasmids: [SetupStrainPlasmid] = []
+    @State private var hosts: [String] = []
     @State private var matches: [String: [SetupStrainMatch]] = [:]
     @State private var notices: [String: String] = [:]
     @State private var busy: String?
@@ -74,6 +77,8 @@ struct SetupStrainTable: View {
     @State private var create: SetupStrainGroup?
     @State private var chooser: SetupStrainGroup?
     @State private var catalogError: String?
+    @State private var customHostGroup: SetupStrainGroup?
+    @State private var customHost = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -86,44 +91,45 @@ struct SetupStrainTable: View {
             } else {
                 Text("Choose a known strain from the Library, or verify by host and plasmids. The match applies to all wells in the row.")
                     .font(.caption).foregroundStyle(.secondary)
-                ScrollView(.horizontal) {
-                    Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
-                        GridRow {
-                            ForEach(["Condition / Reporter", "Wells", "Host", "Condition plasmids", "Reporter plasmids", "Strain"],
-                                    id: \.self) { Text($0).font(.caption.weight(.semibold)) }
-                        }
-                        Divider()
-                        ForEach(groups) { group in
+                if asForm, let group = groups.first {
+                    reviewForm(group).disabled(busy != nil)
+                } else {
+                    ScrollView(.horizontal) {
+                        Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
                             GridRow {
-                                VStack(alignment: .leading) {
-                                    Text(group.condition.isEmpty ? "—" : group.condition).fontWeight(.medium)
-                                    if !group.reporter.isEmpty { Text(group.reporter).foregroundStyle(.secondary) }
-                                }.frame(width: 150, alignment: .leading)
-                                Text(group.wellLabel).font(.caption).lineLimit(3).help(group.wellLabel)
-                                    .frame(width: 125, alignment: .leading)
-                                if group.isBlank {
-                                    Text("No strain").foregroundStyle(.secondary).gridCellColumns(4)
-                                } else {
-                                    TextField("Host", text: Binding(
-                                        get: { current(group).host ?? "" },
-                                        set: { value in edit(group) { $0.host = value } }))
-                                        .frame(width: 95)
-                                    plasmidControl(group, role: .condition)
-                                    plasmidControl(group, role: .reporter)
-                                    verifyControls(group).frame(width: 175, alignment: .leading)
-                                }
+                                ForEach(["Condition / Reporter", "Wells", "Host", "Condition plasmids", "Reporter plasmids", "Strain"],
+                                        id: \.self) { Text($0).font(.caption.weight(.semibold)) }
                             }
                             Divider()
-                        }
-                    }.padding(.vertical, 4)
+                            ForEach(groups) { group in
+                                GridRow {
+                                    VStack(alignment: .leading) {
+                                        Text(group.condition.isEmpty ? "—" : group.condition).fontWeight(.medium)
+                                        if !group.reporter.isEmpty { Text(group.reporter).foregroundStyle(.secondary) }
+                                    }.frame(width: 150, alignment: .leading)
+                                    Text(group.wellLabel).font(.caption).lineLimit(3).help(group.wellLabel)
+                                        .frame(width: 125, alignment: .leading)
+                                    if group.isBlank {
+                                        Text("No strain").foregroundStyle(.secondary).gridCellColumns(4)
+                                    } else {
+                                        hostPicker(group).frame(width: 145, alignment: .leading)
+                                        plasmidControl(group, role: .condition).frame(width: 130, alignment: .leading)
+                                        plasmidControl(group, role: .reporter).frame(width: 130, alignment: .leading)
+                                        verifyControls(group).frame(width: 175, alignment: .leading)
+                                    }
+                                }
+                                Divider()
+                            }
+                        }.padding(.vertical, 4)
+                    }.disabled(busy != nil)
                 }
-                .disabled(busy != nil)
             }
         }
         .task {
             do {
                 let result = try await send(SetupRequest(action: "strain_catalog"))
                 plasmids = result.strainPlasmids ?? []
+                hosts = result.strainHosts ?? []
             } catch {
                 if !Task.isCancelled { catalogError = error.localizedDescription }
             }
@@ -133,6 +139,7 @@ struct SetupStrainTable: View {
                 let reply = try await send(SetupRequest(action: "strain_add_plasmid", values: values,
                                                         strainGroup: request.group.id))
                 plasmids = reply.strainPlasmids ?? plasmids
+                hosts = reply.strainHosts ?? hosts
                 if let id = reply.createdLibraryID {
                     var updated = Set(ids(request.group, request.role))
                     updated.insert(id)
@@ -157,14 +164,73 @@ struct SetupStrainTable: View {
         } message: { _ in
             Text("Main Hub will register an sAQM ID ending in U for this host and plasmid set.")
         }
+        .alert("Enter a host", isPresented: Binding(
+            get: { customHostGroup != nil }, set: { if !$0 { customHostGroup = nil } }),
+            presenting: customHostGroup) { group in
+                TextField("Host name", text: $customHost)
+                Button("Use Host") { setHost(customHost.trimmingCharacters(in: .whitespacesAndNewlines), for: group) }
+                    .disabled(customHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel", role: .cancel) {}
+            }
     }
 
     private func current(_ group: SetupStrainGroup) -> SetupStrainSelection {
         if let choice = selections[group.id] { return choice }
         if group.condition == "MG1655 WT" {
-            return SetupStrainSelection(host: "MG1655", conditionNone: true)
+            return SetupStrainSelection(host: group.host ?? "MG1655", conditionNone: true)
         }
-        return SetupStrainSelection()
+        return SetupStrainSelection(host: group.host)
+    }
+
+    private func reviewForm(_ group: SetupStrainGroup) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(group.condition.isEmpty ? "—" : group.condition).font(.title3.weight(.medium))
+                if !group.reporter.isEmpty { Text(group.reporter).foregroundStyle(.secondary) }
+                Text(group.wellLabel).font(.callout).foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 24, alignment: .topLeading)],
+                      alignment: .leading, spacing: 16) {
+                reviewField("Host") { hostPicker(group) }
+                reviewField("Condition plasmids") { plasmidControl(group, role: .condition) }
+                reviewField("Reporter plasmids") { plasmidControl(group, role: .reporter) }
+            }
+            Divider()
+            reviewField("Strain") { verifyControls(group) }
+        }.padding(.vertical, 4)
+    }
+
+    private func reviewField<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption.weight(.semibold))
+            content()
+        }
+    }
+
+    private func hostPicker(_ group: SetupStrainGroup) -> some View {
+        let selected = current(group).host ?? ""
+        return Menu {
+            Button("No host selected") { setHost("", for: group) }
+            ForEach(hosts, id: \.self) { host in
+                Button { setHost(host, for: group) } label: {
+                    if selected == host { Label(host, systemImage: "checkmark") } else { Text(host) }
+                }
+            }
+            Divider()
+            Button("Other…") {
+                customHost = selected
+                customHostGroup = group
+            }
+        } label: {
+            Text(selected.isEmpty ? "Choose Host…" : selected).lineLimit(1)
+        }
+        .accessibilityLabel("Host for " + [group.condition, group.reporter].filter { !$0.isEmpty }.joined(separator: " / "))
+        .accessibilityValue(selected.isEmpty ? "No host selected" : selected)
+    }
+
+    private func setHost(_ host: String, for group: SetupStrainGroup) {
+        guard host != (current(group).host ?? "") else { return }
+        edit(group) { $0.host = host }
     }
 
     private func edit(_ group: SetupStrainGroup, update: (inout SetupStrainSelection) -> Void) {
@@ -202,7 +268,6 @@ struct SetupStrainTable: View {
         } add: {
             add = AddRequest(group: group, role: role)
         }
-        .frame(width: 130, alignment: .leading)
     }
 
     private func verifyControls(_ group: SetupStrainGroup) -> some View {

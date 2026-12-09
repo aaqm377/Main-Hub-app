@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 
 from library_catalog import catalog_id
 from library_engine import LibrarySession, catalog_display_values
+from library_field_types import FIELD_TYPES
 
 
 ASSOCIATIONS_FILE = "strain_associations.json"
@@ -68,7 +69,12 @@ class SetupStrains:
         with self.library.storage() as (_, _, state):
             records, *_ = self.library.graph(state)
         plasmids = [{"id": row["id"], "name": row["title"]} for row in records.values() if row["kind"] == "plasmid"]
-        return sorted(plasmids, key=lambda row: row["id"].casefold())
+        hosts = {_host(name): name for name in FIELD_TYPES["strain"]["Host Strain"]["choices"]}
+        for row in records.values():
+            if row["kind"] == "strain" and (name := row["fields"].get("Host Strain", "").strip()):
+                hosts.setdefault(_host(name), name)
+        return {"strainPlasmids": sorted(plasmids, key=lambda row: row["id"].casefold()),
+                "strainHosts": sorted(hosts.values(), key=str.casefold)}
 
     def strain_directory(self):
         with self.library.storage() as (_, _, state):
@@ -123,7 +129,7 @@ class SetupStrains:
     def handle(self, request, group, run):
         action = request["action"]
         if action == "strain_catalog":
-            return {"strainPlasmids": self.catalog()}
+            return self.catalog()
         if action == "strain_directory":
             return {"strainDirectory": self.strain_directory()}
         selection = request.get("strainSelection") or {}
@@ -133,7 +139,7 @@ class SetupStrains:
             return {"createdLibraryID": self.create_strain(group, selection, run)}
         if action == "strain_add_plasmid":
             code = self.add_plasmid(request.get("values") or {})
-            return {"createdLibraryID": code, "strainPlasmids": self.catalog()}
+            return {"createdLibraryID": code, **self.catalog()}
         raise ValueError("Unknown strain association action.")
 
     def choices(self, groups, payload):
@@ -144,8 +150,9 @@ class SetupStrains:
             for key, selection in payload.items():
                 if key not in groups:
                     raise ValueError("A selected condition was removed. Review the current plate layout.")
+                host = selection.get("host", "").strip()
                 if selection.get("noStrain"):
-                    saved[key] = {"noStrain": True}
+                    saved[key] = {"noStrain": True, **({"host": host} if host else {})}
                     continue
                 if strain := selection.get("strainID"):
                     if selection.get("direct") is True:
@@ -271,7 +278,9 @@ def _subset(group, coordinates):
 
 def _association_group(group, choice, evidence):
     updated = {key: value for key, value in group.items()
-               if key not in {"reason", "candidateStrainID", "strainID", "assignment"}}
+               if key not in {"reason", "candidateStrainID", "strainID", "assignment", "host"}}
+    if host := choice.get("host", "").strip():
+        updated["host"] = host
     condition = group["condition"]
     if strain := choice.get("strainID"):
         updated.update(status="linked", evidence=evidence, strainID=strain, assignment=choice)

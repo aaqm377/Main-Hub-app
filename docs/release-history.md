@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.32.0** | **66** | Installed bundle signature verified. |
-| Main Hub Check | **0.32.0** | **65** | Installed bundle signature and native direct strain selection verified. |
+| Main Hub | **0.33.0** | **68** | Installed bundle signature verified. |
+| Main Hub Check | **0.33.0** | **69** | Installed bundle signature verified. Native host selection and the expanded matcher were verified in build 67. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-09 | **0.33.0** | Minor | Added a Library-backed Host dropdown to Plate Layout and showed saved hosts in Experiment Record while strain matches are pending. Expanded the Match Strain sheet to the Run Hub workspace. | Signed builds 68–69 and 57 automated tests passed. Native Check build 67 verified that DH10B persisted from a new setup into Conditions and appeared in the expanded matching form with the footer visible. |
 | 2026-12-09 | **0.32.0** | Minor | Plate Layout and Experiment Record can select an existing Library strain without entering plasmids. | Signed builds 65–66 and 56 automated tests passed. Native Check verified searching by strain ID and saving the selected strain on a condition with empty host and plasmid fields. |
 | 2026-12-09 | **0.31.0** | Minor | Edit and Clone can verify strains in Plate Layout. Experiment Record can verify and save a match for an unresolved condition group. | Signed builds 63–64 and 55 automated tests passed. Native Check verified saving one condition's match with another still pending and opening the same matcher in Edit and Clone. |
 | 2026-12-08 | **0.30.0** | Minor | Experiment Record shows treatment groups and their strains, plasmids, and wells in a Conditions tab. The Strains catalog lists confirmed uses in an Experiments tab with links to each physical run and condition. | Signed builds 60–61 and 54 automated tests passed. Swift decoded the packaged bridge responses and verified 1,013 reciprocal condition links in the live workspace. Native UI automation could not connect. |

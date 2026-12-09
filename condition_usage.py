@@ -82,13 +82,18 @@ class ConditionUsage:
             if _blank(group["condition"]):
                 continue
             row = {**_condition_row(group), "status": group["status"], "plasmids": []}
+            assignment = group.get("assignment") or {}
+            if group["status"] == "needsReview":
+                assignment = document.get("setupAssignments", {}).get(pair_id(group["condition"]), {})
+            if host := (group.get("host") or assignment.get("host") or "").strip():
+                row["host"] = host
             if group["status"] == "linked":
                 code = group["strainID"]
                 key = code.casefold()
                 record = records.get(key)
                 available = record is not None and record["kind"] == "strain"
-                row.update(strain={"id": key, "code": code, "host": record["fields"].get("Host Strain") if available else None,
-                                   "available": available},
+                host = (record["fields"].get("Host Strain", "").strip() if available else "") or row.get("host")
+                row.update(host=host, strain={"id": key, "code": code, "host": host, "available": available},
                            plasmids=_plasmids(group, document, membership, records))
                 if not available:
                     row["note"] = "Strain record unavailable in the Library."

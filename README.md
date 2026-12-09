@@ -116,8 +116,11 @@ Under **Plate layout → Well Values → Preset**, choose **MG1655 WT** and appl
 it to the selected wells. This sets the negative control and fold reference,
 clears both parameter names, values, and units, and keeps each well's replicate.
 
-In **Strain associations**, enter a host and choose the condition and reporter
-plasmids for each pair of well labels. **Verify** finds Library strains with
+In **Strain associations**, choose a **Host** for each condition and reporter
+pair. The dropdown includes the Library host choices and hosts recorded on
+strain entries. A saved host appears in **Experiment Record → Conditions**
+even while the strain match is pending. Choose the condition and reporter
+plasmids to verify the strain. **Verify** finds Library strains with
 that host and the complete set of selected plasmids. Select the correct strain
 by ID and freezer location. **Choose Strain…** searches the Library and links
 the selected strain directly. Use **Add Plasmid…** for a reviewed external
@@ -130,7 +133,7 @@ condition and reporter pair.
 ## Run Hub
 
 Open **Experiment Record → Conditions** to inspect the selected run's
-condition groups, strains, plasmids, treatments, and replicate wells.
+condition groups, hosts, strains, plasmids, treatments, and replicate wells.
 Strain and plasmid IDs open their Library records. In **Library Hub →
 Records → Strains**, the **Experiments** tab lists confirmed uses of the
 selected strain. Click a condition to open and highlight it on its physical
