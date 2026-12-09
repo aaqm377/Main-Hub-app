@@ -1,0 +1,3 @@
+# Preserve the exact files from the pinned Mol* release.
+alphafold/molstar.js -diff -whitespace
+alphafold/molstar.css -diff -whitespace

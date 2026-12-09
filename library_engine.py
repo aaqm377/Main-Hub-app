@@ -15,6 +15,8 @@ from zipfile import BadZipFile
 
 from openpyxl.utils.exceptions import InvalidFileException
 
+from alphafold_results import read_alphafold_result
+
 from functions.main_hub.plasmid_browser import discover_plasmid_maps
 from genbank_viewer import (
     annotation_name, annotation_payload, current_sequence, read_genbank_document, restriction_sites,
@@ -293,6 +295,8 @@ class LibrarySession:
 
     def handle(self, request):
         action = request["action"]
+        if action == "alphafold_result":
+            return read_alphafold_result(request["path"], request.get("modelRank"))
         if action == "sheets_auth_start":
             if self.google_auth:
                 self.google_auth.close()

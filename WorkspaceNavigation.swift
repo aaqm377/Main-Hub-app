@@ -124,6 +124,7 @@ enum WorkspacePage: String, CaseIterable {
     case dpniDigest = "DpnI Digest"
     case gibson = "Gibson Assembly"
     case goldenGate = "Golden Gate Assembly"
+    case alphafoldViewer = "AlphaFold Viewer"
     case meltingTemperature = "Melting Temperature (Tₘ) Calculator"
 
     var hub: WorkspaceHub {
@@ -131,14 +132,14 @@ enum WorkspacePage: String, CaseIterable {
         case .setup, .process: .experiment
         case .results, .plotGallery, .plots, .record, .recordCompletion: .run
         case .studyOverview, .dossiers, .syntheses, .studies: .study
-        case .libraryRecords, .libraryProtocols, .libraryTools, .meltingTemperature,
+        case .libraryRecords, .libraryProtocols, .libraryTools, .meltingTemperature, .alphafoldViewer,
              .phusionMix, .taqMix, .dpniMix, .pcr, .touchdownPCR, .dpniDigest, .gibson, .goldenGate: .library
         }
     }
 
     var parent: Self? {
         switch self {
-        case .meltingTemperature: .libraryTools
+        case .meltingTemperature, .alphafoldViewer: .libraryTools
         default: reactionTool == nil ? nil : .libraryTools
         }
     }
@@ -167,6 +168,7 @@ enum WorkspacePage: String, CaseIterable {
         case .pcr, .touchdownPCR, .dpniDigest: "thermometer.medium"
         case .phusionMix, .taqMix, .dpniMix, .gibson, .goldenGate: "wrench.and.screwdriver"
         case .meltingTemperature: "thermometer.medium"
+        case .alphafoldViewer: "cube.transparent"
         default: "tray.full"
         }
     }

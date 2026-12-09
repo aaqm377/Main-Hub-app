@@ -1420,6 +1420,8 @@ private struct DesktopWorkspace: View {
                                 send: editor.process, onOutputChanged: { updateCatalog() })
         case .studyOverview, .dossiers, .syntheses, .studies:
             studyBrowser(group: page == .studyOverview ? "" : page?.rawValue ?? "")
+        case .alphafoldViewer:
+            AlphaFoldViewer(workspace: editor.workspace, send: editor.library).id(editor.workspace)
         case .libraryProtocols, .libraryTools, .meltingTemperature,
              .phusionMix, .taqMix, .dpniMix, .pcr, .touchdownPCR, .dpniDigest, .gibson, .goldenGate:
             if page == .libraryTools {

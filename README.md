@@ -57,7 +57,16 @@ hub's name returns to its last page. The toolbar's **Back** and **Forward**
 buttons retrace your visits through hubs, pages, and linked records. The
 keyboard shortcuts are **⌘[** and **⌘]**. Library Hub has **Records**, **Protocols**,
 and **Tools**. Tools includes both PCR master mixes, DpnI Mix, DpnI Digest,
-PCR, TD-PCR, Gibson Assembly, Golden Gate Assembly, and the Tₘ Calculator.
+PCR, TD-PCR, Gibson Assembly, Golden Gate Assembly, the Tₘ Calculator, and
+AlphaFold Viewer.
+
+In **Library Hub → Tools → AlphaFold Viewer**, choose your results folder or
+open an AlphaFold Server ZIP directly. The Results menu lists ZIPs in the
+selected folder. Switch model ranks, color the 3D structure by confidence or
+chain, and click or drag on the predicted aligned error plot to highlight both
+sets of positions in the model. **Job Inputs** shows the submitted molecules
+and seeds. Use **Files** to reveal the original archive or export the selected
+mmCIF. Viewing works offline.
 
 The reaction tools use tables from `reaction_tables.xlsx`. Yellow inputs
 recalculate the table as you edit them. Assembly tools start with one insert

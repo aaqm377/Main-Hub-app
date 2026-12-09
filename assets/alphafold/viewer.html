@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <!-- Mol* uses generated functions. The viewer loads bundled scripts and local model data only. -->
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src blob:; worker-src blob:">
+    <link rel="stylesheet" href="molstar.css">
+    <link rel="stylesheet" href="viewer.css">
+    <title>AlphaFold Viewer</title>
+</head>
+<body>
+<main>
+    <section class="structure" aria-label="Molecular structure">
+        <div class="panel-bar">
+            <label>Color <select id="theme" disabled>
+                <option value="plddt-confidence">Confidence</option>
+                <option value="chain-id">Chain</option>
+            </select></label>
+            <button id="reset-camera" disabled>Reset View</button>
+            <span id="model-status" role="status"></span>
+        </div>
+        <div id="viewport"></div>
+        <div id="confidence" class="confidence" aria-label="pLDDT confidence legend">
+            <strong>pLDDT</strong>
+            <span title="pLDDT above 90"><i style="background:#0053d6"></i>Very high</span>
+            <span title="pLDDT above 70 through 90"><i style="background:#65cbf3"></i>Confident</span>
+            <span title="pLDDT above 50 through 70"><i style="background:#ffdb13"></i>Low</span>
+            <span title="pLDDT 50 or below"><i style="background:#ff7d45"></i>Very low</span>
+        </div>
+    </section>
+    <section class="confidence-panel" aria-label="Predicted aligned error">
+        <div class="panel-bar">
+            <strong>Predicted aligned error</strong>
+            <button id="clear-selection" disabled>Clear Selection</button>
+        </div>
+        <p id="pae-empty" role="status">Loading structure and confidence data…</p>
+        <div id="pae-panel" hidden>
+            <div class="plot">
+                <div class="axis-y">Aligned position</div>
+                <div id="chains-y" class="chain-labels" aria-hidden="true"></div>
+                <div id="plot-area">
+                    <canvas id="pae" tabindex="0" aria-label="Interactive PAE heatmap"
+                            aria-describedby="pae-help"></canvas>
+                    <div id="selection-box" hidden></div>
+                </div>
+                <div id="chains-x" class="chain-labels" aria-hidden="true"></div>
+                <div class="axis-x">Scored position</div>
+            </div>
+            <div class="scale"><span>0 Å</span><div></div><span>30+ Å</span></div>
+            <p id="pae-detail" aria-live="polite"></p>
+            <p id="pae-help">Click or drag to highlight positions. Use arrow keys and Enter to select with the keyboard.</p>
+        </div>
+    </section>
+</main>
+<script src="viewer.js"></script>
+<script src="molstar.js"></script>
+</body>
+</html>

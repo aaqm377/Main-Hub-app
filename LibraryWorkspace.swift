@@ -24,6 +24,7 @@ struct LibraryRequest: Encodable {
     var oauthConfiguration: String?
     var googleCredentials: LibraryGoogleCredentials?
     var insertCount: Int?
+    var modelRank: Int?
 }
 
 struct LibraryReply: Decodable {
@@ -53,6 +54,8 @@ struct LibraryReply: Decodable {
     let syncReview: LibrarySyncReview?
     let reactionTable: ReactionTable?
     let reactionCatalog: ReactionCatalog?
+    let alphafoldResult: AlphaFoldResult?
+    let alphafoldModel: AlphaFoldModel?
 }
 
 func matchesLibrarySearch(_ query: String, in haystack: String) -> Bool {
