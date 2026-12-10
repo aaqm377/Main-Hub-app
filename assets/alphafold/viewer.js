@@ -11,7 +11,8 @@ let viewer;
 let confidence;
 let anchor;
 let current;
-let pinned;
+let selection;
+let additive;
 let pointerFrame = 0;
 let startupError;
 window.addEventListener("error", event => {
@@ -23,6 +24,7 @@ async function displayModel(cif, paeJSON, label) {
     theme.disabled = true;
     byId("reset-camera").disabled = true;
     byId("pae-panel").hidden = true;
+    byId("sequence-panel").hidden = true;
     byId("pae-empty").hidden = false;
     byId("pae-empty").textContent = "Loading structure and confidence data…";
     try {
@@ -42,14 +44,18 @@ async function displayModel(cif, paeJSON, label) {
             });
         }
         clearSelection();
+        await selection?.currentPaint;
+        selection = undefined;
         await viewer.plugin.clear();
         await viewer.loadStructureFromData(cif, "mmcif", { dataLabel: label });
-        if (!viewer.plugin.managers.structure.hierarchy.current.structures.length) {
+        const structure = viewer.plugin.managers.structure.hierarchy.current.structures[0]?.cell.obj?.data;
+        if (!structure?.models.length) {
             throw new Error("No molecular structure was found in the mmCIF file.");
         }
         await updateTheme();
         viewer.plugin.managers.camera.reset();
         confidence = JSON.parse(paeJSON);
+        selection = new ChainSelection(viewer, structure.models[0], confidence);
         if (confidence.pae?.length) drawHeatmap();
         byId("pae-empty").hidden = Boolean(confidence.pae?.length);
         byId("pae-empty").textContent = "This model has no PAE data.";
@@ -141,7 +147,7 @@ function bounds(a, b) {
     };
 }
 
-function displaySelection(a, b, action) {
+function displaySelection(a, b) {
     const { left, right, top, bottom } = bounds(a, b);
     const count = confidence.pae.length;
     const box = byId("selection-box");
@@ -158,8 +164,8 @@ function displaySelection(a, b, action) {
         auth_asym_id: confidence.token_chain_ids[index],
         auth_seq_id: confidence.token_res_ids[index]
     }));
-    viewer.structureInteractivity({ action });
-    viewer.structureInteractivity({ action, elements: { items } });
+    viewer.structureInteractivity({ action: "highlight" });
+    viewer.structureInteractivity({ action: "highlight", elements: { items } });
 
     const detail = byId("pae-detail");
     if (left === right && top === bottom) {
@@ -184,60 +190,62 @@ function point(event) {
 
 function clearSelection() {
     cancelAnimationFrame(pointerFrame);
-    anchor = current = pinned = undefined;
+    anchor = current = undefined;
     byId("selection-box").hidden = true;
     byId("pae-detail").textContent = clearDetail;
-    clearButton.disabled = true;
-    viewer?.structureInteractivity({ action: "highlight" });
-    viewer?.structureInteractivity({ action: "select" });
+    selection?.reset();
 }
 
-function pin(a, b) {
+function pin(a, b, append) {
+    displaySelection(a, b);
+    const { left, right, top, bottom } = bounds(a, b);
+    const columns = left === right ? tokenLabel(left) : tokenLabel(left) + "–" + tokenLabel(right);
+    const rows = top === bottom ? tokenLabel(top) : tokenLabel(top) + "–" + tokenLabel(bottom);
+    const label = rows === columns ? rows : rows + " × " + columns;
+    selection.selectPAE(left, right, top, bottom, label, append);
     viewer.structureInteractivity({ action: "highlight" });
-    displaySelection(a, b, "select");
-    pinned = [a, b];
-    clearButton.disabled = false;
+    byId("selection-box").hidden = true;
 }
 
 canvas.addEventListener("pointermove", event => {
     current = point(event);
     cancelAnimationFrame(pointerFrame);
-    if (!pinned || anchor) {
-        pointerFrame = requestAnimationFrame(() => displaySelection(anchor ?? current, current, "highlight"));
-    }
+    pointerFrame = requestAnimationFrame(() => displaySelection(anchor ?? current, current));
 });
 
 canvas.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 && !(event.ctrlKey && event.button === 2)) return;
+    event.preventDefault();
+    canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(event.pointerId);
     anchor = current = point(event);
+    additive = event.ctrlKey;
 });
 
 canvas.addEventListener("pointerup", event => {
     if (!anchor) return;
     cancelAnimationFrame(pointerFrame);
     current = point(event);
-    pin(anchor, current);
+    pin(anchor, current, additive);
     anchor = undefined;
 });
 
-function restoreSelection() {
+function clearPlotPreview() {
     cancelAnimationFrame(pointerFrame);
     viewer.structureInteractivity({ action: "highlight" });
-    if (pinned) {
-        displaySelection(...pinned, "select");
-    } else {
-        byId("selection-box").hidden = true;
-        byId("pae-detail").textContent = clearDetail;
-    }
+    byId("selection-box").hidden = true;
+    byId("pae-detail").textContent = clearDetail;
 }
 
 canvas.addEventListener("pointercancel", () => {
     anchor = undefined;
-    restoreSelection();
+    clearPlotPreview();
 });
 canvas.addEventListener("pointerleave", () => {
-    if (!anchor) restoreSelection();
+    if (!anchor) clearPlotPreview();
+});
+canvas.addEventListener("contextmenu", event => {
+    if (event.ctrlKey) event.preventDefault();
 });
 
 canvas.addEventListener("keydown", event => {
@@ -246,14 +254,14 @@ canvas.addEventListener("keydown", event => {
         clearSelection();
     } else if (event.key === "Enter") {
         current ??= { x: 0, y: 0 };
-        pin(current, current);
+        pin(current, current, event.ctrlKey);
     } else if (Object.hasOwn(deltas, event.key)) {
         const [dx, dy] = deltas[event.key];
         const limit = confidence.pae.length - 1;
         current ??= { x: 0, y: 0 };
         const clamp = value => Math.min(limit, Math.max(0, value));
         current = { x: clamp(current.x + dx), y: clamp(current.y + dy) };
-        displaySelection(current, current, "highlight");
+        displaySelection(current, current);
     } else {
         return;
     }

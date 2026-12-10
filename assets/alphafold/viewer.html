@@ -42,6 +42,7 @@
                 <div id="plot-area">
                     <canvas id="pae" tabindex="0" aria-label="Interactive PAE heatmap"
                             aria-describedby="pae-help"></canvas>
+                    <div id="pae-regions" aria-hidden="true"></div>
                     <div id="selection-box" hidden></div>
                 </div>
                 <div id="chains-x" class="chain-labels" aria-hidden="true"></div>
@@ -49,10 +50,19 @@
             </div>
             <div class="scale"><span>0 Å</span><div></div><span>30+ Å</span></div>
             <p id="pae-detail" aria-live="polite"></p>
-            <p id="pae-help">Click or drag to highlight positions. Use arrow keys and Enter to select with the keyboard.</p>
+            <p id="pae-help" class="sr-only">Click or drag to select positions. Use arrow keys and Enter to select with the keyboard.</p>
+        </div>
+        <div id="sequence-panel" hidden>
+            <div class="sequence-heading">
+                <strong>Chains</strong>
+                <span>Drag to select. Control-drag to add a region.</span>
+            </div>
+            <div id="chain-tracks"></div>
+            <div id="region-legend" aria-label="Selected regions" aria-live="polite"></div>
         </div>
     </section>
 </main>
+<script src="chain-selection.js"></script>
 <script src="viewer.js"></script>
 <script src="molstar.js"></script>
 </body>

@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.37.0** | **78** | Installed bundle signature verified. |
-| Main Hub Check | **0.37.0** | **77** | Installed bundle signature and native AlphaFold Viewer verified. |
+| Main Hub | **0.38.0** | **81** | Installed bundle signature verified. |
+| Main Hub Check | **0.38.0** | **80** | Installed bundle signature and native AlphaFold region selection verified. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-09 | **0.38.0** | Minor | Improved AlphaFold viewport icon contrast and added chain tracks with Control-drag selection. Each region uses a matching color on its track, the PAE heatmap, and the 3D structure. | Signed builds 80–81 and 62 automated tests passed. Main Hub Check verified native range dragging and additive Control-click. WebKit tests verified Control-drag, protein and RNA tracks, ion selection, toolbar contrast, and matching colors on two example models. |
 | 2026-12-09 | **0.37.0** | Minor | Added an offline AlphaFold Viewer under Library Hub Tools. It opens Server results ZIPs, switches model ranks, links the PAE heatmap to the structure, and exports the selected mmCIF. | Signed builds 77–78 and 62 automated tests passed. Main Hub Check opened the example from a results folder, switched ranks, selected and cleared positions, showed job inputs, and offered the selected model for export. A WebKit test confirmed a PAE selection spanning chains A and B for both the first and fifth models. |
 | 2026-12-09 | **0.36.0** | Minor | Removed the standalone Plasmid Hub from the native app. Plasmid records in Library Hub keep their indexed maps and sequences and can link a local GenBank file. | Signed builds 74–75 and 59 automated tests passed. Native Check verified the home and sidebar navigation, created a plasmid record, opened an attached `.gbk` with annotations, and viewed pAQM004’s indexed sequence and SVG. |
 | 2026-12-09 | **0.35.0** | Minor | Sequence Viewer shows amino acids aligned to codons on translation tracks. Annotation context menus copy DNA or translation and support workspace-local renames and deletion. | Signed builds 72–73 and 58 automated tests passed. Native Check verified the translation track, both clipboard actions, renaming, deletion, and creating a translation annotation. Swift checks covered reverse, legacy, joined, and origin-spanning translations. |

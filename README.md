@@ -64,7 +64,10 @@ In **Library Hub → Tools → AlphaFold Viewer**, choose your results folder or
 open an AlphaFold Server ZIP directly. The Results menu lists ZIPs in the
 selected folder. Switch model ranks, color the 3D structure by confidence or
 chain, and click or drag on the predicted aligned error plot to highlight both
-sets of positions in the model. **Job Inputs** shows the submitted molecules
+sets of positions in the model. Drag across a chain track beneath the plot to
+select residues or molecules. Hold Control while selecting to add a region.
+Each region uses the same color in the chain tracks, PAE plot, and 3D model.
+**Job Inputs** shows the submitted molecules
 and seeds. Use **Files** to reveal the original archive or export the selected
 mmCIF. Viewing works offline.
 
