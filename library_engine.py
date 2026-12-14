@@ -146,7 +146,8 @@ class LibrarySession:
             # Inventory and workbook links remain available without the diagram checkout.
             maps = ()
             map_error = "The Plasmid Map Index is unavailable."
-        records, links, issues, diagrams = build_graph(state["imported"], state["local"], maps)
+        records, links, issues, diagrams = build_graph(
+            state["imported"], state["local"], maps, deleted=state.get("deletedRecords", ()))
         return records, links, issues, diagrams, map_error
 
     @staticmethod
@@ -532,7 +533,8 @@ class LibrarySession:
                     if site := site.strip():
                         sites.setdefault(site.casefold(), site)
 
-            numbers = (record["id"][4:].partition(".")[0] for record in records.values() if record["kind"] == "pcr")
+            ids = records.keys() | set(state.get("deletedRecords", ()))
+            numbers = (key[4:].partition(".")[0] for key in ids if key.startswith("faqm"))
             number = max((int(base) for base in numbers if base.isdecimal()), default=0) + 1
             code = f"fAQM{number:03d}"
             fields.update({
@@ -556,6 +558,7 @@ class LibrarySession:
             raise ValueError("The workbook changed during review. Open it again.")
         with self.storage() as (_, revision, state):
             previous = state["imported"]
+            imported = {key: record for key, record in imported.items() if key not in state.get("deletedRecords", ())}
             new = sum(key not in previous for key in imported)
             updated = sum(key in previous and previous[key] != record for key, record in imported.items())
             local = sum(key in state["local"] for key in imported)
@@ -619,6 +622,8 @@ class LibrarySession:
                 raise ValueError("An existing record's ID cannot change.")
             if previous is None and key in records:
                 raise ValueError(f"{record['id']} already exists. Open its existing record to edit it.")
+            if key in state.get("deletedRecords", ()):
+                raise ValueError(f"{record['id']} was deleted from this Library. Choose a different ID.")
             if previous:
                 self.keep_source(record, previous)
             state["local"][key] = record
@@ -653,17 +658,25 @@ class LibrarySession:
     def edit_table(self, request):
         kind = request.get("kind")
         spec = CATALOGS.get(kind)
-        changes = request.get("changes")
-        if spec is None or not isinstance(changes, dict) or not changes:
+        changes = request.get("changes", {})
+        deleted = request.get("deletedRows", [])
+        if (spec is None or not isinstance(changes, dict) or not isinstance(deleted, list)
+                or not all(isinstance(key, str) for key in deleted) or not (changes or deleted)):
             raise ValueError("Choose a category table with changes to save.")
+        deleted = set(deleted)
 
         with self.storage(write=True) as (database, revision, state):
             if request.get("revision") != revision:
                 raise ValueError("The library changed. Refresh the table before editing again.")
             records, links, *_ = self.graph(state)
             table = self.table(kind, records, links, self.column_order(state))
+            for key in deleted:
+                if records.get(key, {}).get("kind") != kind:
+                    raise ValueError(f"{key} is no longer available in this table.")
             pending = {}
             for key, patch in changes.items():
+                if key in deleted:
+                    continue
                 previous = records.get(key)
                 if previous is None or previous["kind"] != kind or not previous["fields"].get(spec.id_field):
                     raise ValueError(f"{key} is no longer editable in this table.")
@@ -676,11 +689,20 @@ class LibrarySession:
                 self.keep_source(record, previous)
                 pending[key] = record
 
-            if pending:
+            if pending or deleted:
                 state["local"].update(pending)
+                if deleted:
+                    for key in deleted:
+                        state["local"].pop(key, None)
+                        state["imported"].pop(key, None)
+                        state.get("genbankSources", {}).pop(key, None)
+                    state["deletedRecords"] = sorted(set(state.get("deletedRecords", ())) | deleted)
                 self.save(database, revision, state)
-        count = len(pending)
-        return {"message": f"Saved changes to {count} {'record' if count == 1 else 'records'}."}
+        changes_message = f"Saved changes to {len(pending)} {'record' if len(pending) == 1 else 'records'}."
+        if deleted:
+            message = f"Deleted {len(deleted)} {'record' if len(deleted) == 1 else 'records'} from Main Hub."
+            return {"message": f"{changes_message} {message}" if pending else message}
+        return {"message": changes_message}
 
     @staticmethod
     def link(request, owner, records, links):

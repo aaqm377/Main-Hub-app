@@ -247,8 +247,8 @@ local edits across imports and stores them in
 
 - **Sync…** reviews changes in both directions against the Freezer Strain List
   in Google Sheets. Records match by ID. Blank fields are filled from the other
-  copy, and **Apply Sync** uses your choices for any conflicting fields. Deleted
-  records will be restored if they still exist on the other side. Google
+  copy, and **Apply Sync** uses your choices for any conflicting fields. Rows
+  deleted using **Edit Table** stay excluded from this Main Hub workspace during sync. Google
   formulas stay in the sheet and their results appear in Main Hub. A
   **Plasmids** tab is created if there are standalone plasmid records to sync.
   Set up a Google Cloud project with the Sheets API enabled, create a Desktop
@@ -267,8 +267,10 @@ local edits across imports and stores them in
   Library Hub fields. Rows grow to fit wrapped text and line breaks.
   Plasmid records open in a full-width page. Use **Back to Table** or
   **Back to List** to return to the inventory. Other table records open below
-  the table. Choose **Edit Table** and
-  double-click cells to make changes. The workbook's dropdowns, date pickers,
+  the table. In **Edit Table**, click a cell and press **⌘V** to paste from
+  Excel. Drag or Shift-click to select a range, and use **⌘C** to copy it.
+  Double-click to edit a single cell. Select cells in the rows you want to
+  remove and choose **Delete Row**, then confirm with **Save…**. The workbook's dropdowns, date pickers,
   and numeric fields each use their matching editor. Use **Save…** to confirm
   the update. See [Library Hub formula columns](docs/library-formula-columns.md)
   for fields with spreadsheet formulas. In **Oligo-Primers**, enter

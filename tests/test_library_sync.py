@@ -9,7 +9,7 @@ from openpyxl import Workbook
 
 from library_catalog import OLIGO_SEQUENCE, make_entity
 from library_engine import LibrarySession
-from library_sync import merge_records, outgoing, read_catalogs
+from library_sync import has_annealing_format, merge_records, outgoing, read_catalogs
 
 
 def cell(value):
@@ -55,6 +55,44 @@ def project(code, **fields):
 
 
 class SheetSyncTests(unittest.TestCase):
+
+    def test_annealing_format_accepts_omitted_zero_start_index(self):
+        plain_prefix = {"format": {"bold": False}}
+        bold_suffix = {"startIndex": 3, "format": {"bold": True}}
+        cell = {"textFormatRuns": [plain_prefix, bold_suffix]}
+        self.assertTrue(has_annealing_format(cell, "A😀tc", "tc"))
+        self.assertFalse(has_annealing_format(cell, "A😀tc", "c"))
+        self.assertTrue(has_annealing_format({"textFormatRuns": [{"format": {"bold": True}}]}, "tc", "tc"))
+
+    def test_local_record_deletion_survives_sync_and_catalog_fallback(self):
+        from functions.main_hub.plasmid_browser import PlasmidMap
+
+        with TemporaryDirectory() as folder:
+            workspace = Path(folder)
+            indexed = PlasmidMap("pAQM099", "Indexed fixture", "Fully Cloned", "", workspace / "fixture.svg")
+            library = LibrarySession(workspace, maps=lambda: (indexed,))
+            google = FakeGoogle({"sheets": [
+                tab("Project Catalog", ("Project Code", "Project Name"), [cell("projAQM001"), cell("Fixture")]),
+            ]})
+            library.sync.client = lambda _: google
+            review = library.sync.review({})
+            library.sync.apply(review["token"], {}, {})
+            revision = library.handle({"action": "catalog"})["revision"]
+            with self.assertRaisesRegex(ValueError, "no longer available"):
+                library.handle({"action": "save_table", "kind": "project", "revision": revision,
+                                "deletedRows": ["projaqm001", "paqm099"]})
+            self.assertEqual(library.handle({"action": "catalog"})["revision"], revision)
+            library.handle({"action": "save_table", "kind": "project", "revision": revision,
+                            "deletedRows": ["projaqm001"]})
+            revision = library.handle({"action": "catalog"})["revision"]
+            library.handle({"action": "save_table", "kind": "plasmid", "revision": revision,
+                            "deletedRows": ["paqm099"]})
+            review = library.sync.review({})
+            self.assertEqual((review["toMainHub"], review["toGoogle"]), (0, 0))
+            library.sync.apply(review["token"], {}, {})
+            self.assertEqual(library.handle({"action": "catalog"})["items"], [])
+            self.assertEqual(google.writes, [])
+            self.assertEqual(len(read_catalogs(google.data)[1]), 1)
 
     def test_unsaved_strain_stays_out_of_freezer_sheet(self):
         snapshot = {"sheets": [tab("-80C Strain Catalog", ["Strain Code", "Host Strain"], sheet_id=3)]}

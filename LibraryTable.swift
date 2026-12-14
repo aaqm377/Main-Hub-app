@@ -36,6 +36,13 @@ struct LibraryTableData: Decodable {
 }
 
 struct LibraryTable: NSViewRepresentable {
+    struct Edit {
+        let recordID: String
+        let column: String
+        let original: String
+        let value: String
+    }
+
     struct NewRow {
         let id = UUID().uuidString
         let idField: String
@@ -49,7 +56,9 @@ struct LibraryTable: NSViewRepresentable {
     let editing: Bool
     let changes: [String: [String: String]]
     @Binding var selection: String?
-    let onEdit: (String, String, String, String) -> Void
+    let onEdit: ([Edit]) -> Void
+    let onSelectRows: (Set<String>) -> Void
+    let onPasteStatus: (String) -> Void
 
     private func cellValue(_ record: LibraryTableData.Row, _ column: String, original: String) -> String {
         if editing { return changes[record.id]?[column] ?? original }
@@ -59,7 +68,8 @@ struct LibraryTable: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let table = NSTableView()
+        let table = GridTable()
+        table.grid = context.coordinator
         table.headerView = NSTableHeaderView()
         table.rowHeight = 25
         table.usesAlternatingRowBackgroundColors = true
@@ -70,8 +80,6 @@ struct LibraryTable: NSViewRepresentable {
         table.setAccessibilityLabel("Library records")
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
-        table.target = context.coordinator
-        table.doubleAction = #selector(Coordinator.editClickedCell(_:))
 
         let scroll = NSScrollView()
         scroll.hasHorizontalScroller = true
@@ -86,7 +94,38 @@ struct LibraryTable: NSViewRepresentable {
         context.coordinator.update(table, content: self)
     }
 
+    private final class GridTable: NSTableView {
+        weak var grid: Coordinator?
+
+        override func mouseDown(with event: NSEvent) {
+            if grid?.selectCell(with: event, in: self, dragging: false) != true { super.mouseDown(with: event) }
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            if grid?.selectCell(with: event, in: self, dragging: true) != true { super.mouseDragged(with: event) }
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if grid?.gridKey(event, in: self) != true { super.keyDown(with: event) }
+        }
+
+        @objc func copy(_ sender: Any?) { grid?.copyCells() }
+        @objc func paste(_ sender: Any?) { grid?.pasteCells() }
+    }
+
     @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+        private struct Cell: Equatable {
+            let row: Int
+            let column: Int
+        }
+
+        private struct CellRange {
+            let anchor: Cell
+            let end: Cell
+            var rows: ClosedRange<Int> { min(anchor.row, end.row)...max(anchor.row, end.row) }
+            var columns: ClosedRange<Int> { min(anchor.column, end.column)...max(anchor.column, end.column) }
+        }
+
         private static let fullSequenceColumn = "Sequence (5' to 3')"
         private static let annealingColumn = "Annealing Sequence"
         private static let cellFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -105,6 +144,7 @@ struct LibraryTable: NSViewRepresentable {
         private var browseSelection: String?
         private var synchronizing = false
         private var datePopover: NSPopover?
+        private var range: CellRange?
 
         func update(_ table: NSTableView, content: LibraryTable) {
             tableView = table
@@ -137,6 +177,13 @@ struct LibraryTable: NSViewRepresentable {
             // Draft changes arrive while AppKit's field editor has focus.
             let rowsChanged = rows != content.rows
             if rowsChanged || modeChanged || columnsChanged {
+                if range != nil {
+                    range = nil
+                    DispatchQueue.main.async { [weak self] in
+                        if self?.range == nil { self?.content?.onSelectRows([]) }
+                    }
+                }
+                table.selectionHighlightStyle = content.editing ? .none : .regular
                 rows = content.rows
                 rowHeights.removeAll(keepingCapacity: true)
                 table.reloadData()
@@ -176,9 +223,10 @@ struct LibraryTable: NSViewRepresentable {
             table.scrollRowToVisible(row)
             table.scrollColumnToVisible(column)
             DispatchQueue.main.async { [weak self, weak table] in
-                guard self?.content?.newRow?.id == newRow.id, let table,
+                guard let self, self.content?.newRow?.id == newRow.id, let table,
                       let cell = table.view(atColumn: column, row: row, makeIfNecessary: true) as? CellView,
                       let field = cell.textField, field.isEditable, field.currentEditor() == nil else { return }
+                self.select(Cell(row: row, column: column), extend: false, in: table)
                 field.selectText(nil)
             }
         }
@@ -236,8 +284,7 @@ struct LibraryTable: NSViewRepresentable {
             let original = record.cells[index]
             let value = content.cellValue(record, name, original: original)
             let isNew = content.newRow?.id == record.id
-            let editable = content.editing && record.editable && content.editableColumns.contains(name)
-                && (content.newRow == nil || isNew)
+            let editable = canEdit(row: row, column: index, content: content)
             let editor = content.editors[name]
             let showPicker = editable && editor?.hasPicker == true
             let allowsText = editable && (!showPicker || (isNew && editor?.kind == .date))
@@ -270,7 +317,123 @@ struct LibraryTable: NSViewRepresentable {
             } else {
                 cell.toolTip = value.isEmpty ? nil : value
             }
+            paintSelection(cell, row: row, column: index)
             return cell
+        }
+
+        private func canEdit(row: Int, column: Int, content: LibraryTable) -> Bool {
+            let record = rows[row]
+            return content.editing && record.editable && content.editableColumns.contains(columns[column])
+                && (content.newRow == nil || content.newRow?.id == record.id)
+        }
+
+        private func paintSelection(_ cell: NSView, row: Int, column: Int) {
+            let selected = content?.editing == true && range?.rows.contains(row) == true
+                && range?.columns.contains(column) == true
+            cell.layer?.backgroundColor = selected ? NSColor.controlAccentColor.withAlphaComponent(0.23).cgColor : nil
+            cell.layer?.borderWidth = selected ? 1 : 0
+            cell.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.7).cgColor
+        }
+
+        private func select(_ cell: Cell, extend: Bool, in table: NSTableView) {
+            range = CellRange(anchor: extend ? range?.anchor ?? cell : cell, end: cell)
+            table.enumerateAvailableRowViews { rowView, row in
+                for col in 0..<rowView.numberOfColumns {
+                    if let cell = rowView.view(atColumn: col) as? NSView {
+                        self.paintSelection(cell, row: row, column: col)
+                    }
+                }
+            }
+            if let range { content?.onSelectRows(Set(range.rows.map { rows[$0].id })) }
+        }
+
+        func selectCell(with event: NSEvent, in table: NSTableView, dragging: Bool) -> Bool {
+            guard content?.editing == true else { return false }
+            let point = table.convert(event.locationInWindow, from: nil)
+            let row = table.row(at: point)
+            let col = table.column(at: point)
+            guard rows.indices.contains(row), columns.indices.contains(col) else { return true }
+            if !dragging { table.window?.makeFirstResponder(table) }
+            select(Cell(row: row, column: col), extend: dragging || event.modifierFlags.contains(.shift), in: table)
+            if dragging { table.autoscroll(with: event) }
+            if !dragging, event.clickCount == 2 { editCell(row: row, column: col, in: table) }
+            return true
+        }
+
+        func gridKey(_ event: NSEvent, in table: NSTableView) -> Bool {
+            guard content?.editing == true, let end = range?.end else { return false }
+            if event.modifierFlags.contains(.command) {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "c": copyCells()
+                case "v": pasteCells()
+                default: return false
+                }
+                return true
+            }
+            let next: Cell
+            switch event.keyCode {
+            case 123: next = Cell(row: end.row, column: end.column - 1)
+            case 124: next = Cell(row: end.row, column: end.column + 1)
+            case 125: next = Cell(row: end.row + 1, column: end.column)
+            case 126: next = Cell(row: end.row - 1, column: end.column)
+            case 36, 76:
+                editCell(row: end.row, column: end.column, in: table)
+                return true
+            default: return false
+            }
+            if rows.indices.contains(next.row), columns.indices.contains(next.column) {
+                select(next, extend: event.modifierFlags.contains(.shift), in: table)
+                table.scrollRowToVisible(next.row)
+                table.scrollColumnToVisible(next.column)
+            }
+            return true
+        }
+
+        func copyCells() {
+            guard let content, content.editing, let range else { return }
+            let values = range.rows.map { row in range.columns.map { column in
+                content.cellValue(rows[row], columns[column], original: rows[row].cells[column])
+            } }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ConditionPlanClipboard.encode(values), forType: .string)
+        }
+
+        func pasteCells() {
+            guard let content, content.editing, let range, let tableView,
+                  let text = NSPasteboard.general.string(forType: .string) else { return }
+            let values = ConditionPlanClipboard.decode(text)
+            let width = values.map(\.count).max() ?? 0
+            let rowStart = range.rows.lowerBound
+            let colStart = range.columns.lowerBound
+            let rowCount = values.count == 1 && width == 1 ? range.rows.count : values.count
+            let colCount = values.count == 1 && width == 1 ? range.columns.count : width
+            guard width > 0, rowStart + rowCount <= rows.count, colStart + colCount <= columns.count,
+                  content.newRow == nil || rowStart + rowCount == 1 else {
+                content.onPasteStatus("The pasted cells extend past the editable table.")
+                return
+            }
+            var edits: [Edit] = []
+            var skipped = 0
+            for index in 0..<rowCount {
+                let row = rowStart + index
+                let source = values[index % values.count]
+                for offset in 0..<(width == 1 && values.count == 1 ? colCount : source.count) {
+                    let col = colStart + offset
+                    let original = rows[row].cells[col]
+                    let value = source[offset % source.count]
+                    guard value != content.cellValue(rows[row], columns[col], original: original) else { continue }
+                    guard canEdit(row: row, column: col, content: content) else { skipped += 1; continue }
+                    edits.append(Edit(recordID: rows[row].id, column: columns[col], original: original, value: value))
+                    changedPickerRows.insert(row)
+                    if let cell = tableView.view(atColumn: col, row: row, makeIfNecessary: false) as? CellView {
+                        cell.textField?.stringValue = value
+                    }
+                }
+            }
+            content.onEdit(edits)
+            content.onPasteStatus(skipped == 0 ? "Pasted \(edits.count) cells." : "Pasted \(edits.count) cells. Skipped \(skipped) read-only cells.")
+            select(Cell(row: rowStart, column: colStart), extend: false, in: tableView)
+            select(Cell(row: rowStart + rowCount - 1, column: colStart + colCount - 1), extend: true, in: tableView)
         }
 
         private static func styledSequence(_ value: String, column: String,
@@ -292,7 +455,14 @@ struct LibraryTable: NSViewRepresentable {
         func controlTextDidChange(_ notification: Notification) {
             guard let label = notification.object as? CellField, let content, content.editing else { return }
             let value = label.currentEditor()?.string ?? label.stringValue
-            content.onEdit(label.recordID, label.column, label.original, value)
+            content.onEdit([Edit(recordID: label.recordID, column: label.column, original: label.original, value: value)])
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            guard let field = notification.object as? CellField, let tableView,
+                  let row = rows.firstIndex(where: { $0.id == field.recordID }),
+                  let col = columns.firstIndex(of: field.column) else { return }
+            select(Cell(row: row, column: col), extend: false, in: tableView)
         }
 
         func controlTextDidEndEditing(_ notification: Notification) {
@@ -303,9 +473,7 @@ struct LibraryTable: NSViewRepresentable {
             tableView?.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
         }
 
-        @objc func editClickedCell(_ table: NSTableView) {
-            let row = table.clickedRow
-            let column = table.clickedColumn
+        private func editCell(row: Int, column: Int, in table: NSTableView) {
             guard content?.editing == true, rows.indices.contains(row), columns.indices.contains(column),
                   let cell = table.view(atColumn: column, row: row, makeIfNecessary: false) as? CellView,
                   let field = cell.textField, field.currentEditor() == nil else { return }
@@ -379,7 +547,7 @@ struct LibraryTable: NSViewRepresentable {
                 return
             }
             changedPickerRows.insert(row)
-            content.onEdit(rowID, column, original, value)
+            content.onEdit([Edit(recordID: rowID, column: column, original: original, value: value)])
             if let cell = tableView.view(atColumn: index, row: row, makeIfNecessary: false) as? CellView {
                 cell.textField?.stringValue = value
                 cell.toolTip = value.isEmpty ? nil : value
@@ -397,6 +565,32 @@ struct LibraryTable: NSViewRepresentable {
             var recordID = ""
             var column = ""
             var original = ""
+
+            weak var gridTable: GridTable?
+
+            override func mouseDown(with event: NSEvent) {
+                if let gridTable, gridTable.grid?.selectCell(with: event, in: gridTable, dragging: false) == true { return }
+                super.mouseDown(with: event)
+            }
+
+            override func mouseDragged(with event: NSEvent) {
+                if let gridTable, gridTable.grid?.selectCell(with: event, in: gridTable, dragging: true) == true { return }
+                super.mouseDragged(with: event)
+            }
+
+            override func performKeyEquivalent(with event: NSEvent) -> Bool {
+                if currentEditor() != nil, event.modifierFlags.contains(.command),
+                   event.charactersIgnoringModifiers?.lowercased() == "v",
+                   let text = NSPasteboard.general.string(forType: .string), let gridTable {
+                    let block = ConditionPlanClipboard.decode(text)
+                    if block.count > 1 || (block.first?.count ?? 0) > 1 {
+                        window?.makeFirstResponder(gridTable)
+                        gridTable.grid?.pasteCells()
+                        return true
+                    }
+                }
+                return super.performKeyEquivalent(with: event)
+            }
         }
 
         private final class CellView: NSTableCellView {
@@ -407,7 +601,9 @@ struct LibraryTable: NSViewRepresentable {
         private func makeCell(identifier: NSUserInterfaceItemIdentifier) -> CellView {
             let cell = CellView()
             cell.identifier = identifier
+            cell.wantsLayer = true
             let label = CellField()
+            label.gridTable = tableView as? GridTable
             label.isBordered = false
             label.focusRingType = .none
             label.delegate = self

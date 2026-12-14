@@ -82,9 +82,12 @@ def validate_table_value(editor, value):
         raise ValueError("Choose a value from the dropdown.")
     if kind == "date":
         try:
+            if match := re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", value):
+                month, day, year = map(int, match.groups())
+                return date(year, month, day).isoformat()
             return date.fromisoformat(value).isoformat()
         except ValueError:
-            raise ValueError("Enter a valid calendar date as YYYY-MM-DD or use the calendar.") from None
+            raise ValueError("Enter a valid calendar date as YYYY-MM-DD or M/D/YYYY, or use the calendar.") from None
     if kind == "integer" and not INTEGER.fullmatch(value):
         raise ValueError("Enter a whole number.")
     if kind == "number" and not NUMBER.fullmatch(value):

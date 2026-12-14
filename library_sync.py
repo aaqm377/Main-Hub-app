@@ -160,7 +160,7 @@ def merge_records(state, sheets, remote, choices=None):
     local = stored_records(state)
     baseline = state.get("sheetsSyncBaseline", {})
     merged, conflicts, notes = {}, [], []
-    for key in sorted(local.keys() | remote.keys()):
+    for key in sorted((local.keys() | remote.keys()) - set(state.get("deletedRecords", ()))):
         main, google = local.get(key), remote.get(key)
         source = google or main
         kind = source["kind"]
@@ -244,10 +244,11 @@ def utf16_length(text):
 def has_annealing_format(cell, sequence, suffix):
     runs = cell.get("textFormatRuns", [])
     boundary = utf16_length(sequence[:-len(suffix)])
-    if not runs or not any(run["startIndex"] == boundary and run.get("format", {}).get("bold")
-                           for run in runs):
+    # Sheets can omit the zero-valued index on the first rich-text run.
+    formats = [(run.get("startIndex", 0), bool(run.get("format", {}).get("bold"))) for run in runs]
+    if (boundary, True) not in formats:
         return False
-    return all(bool(run.get("format", {}).get("bold")) == (run["startIndex"] >= boundary) for run in runs)
+    return all(bold == (index >= boundary) for index, bold in formats)
 
 
 def column_label(index):
@@ -451,6 +452,8 @@ class LibrarySync:
                 if missing := pushed - remote.keys():
                     raise ValueError("Google accepted the update, but some record IDs could not be verified. "
                                      f"Check the freezer sheet for {', '.join(merged[key]['id'] for key in sorted(missing))}.")
+            deleted = state.get("deletedRecords", ())
+            remote = {key: record for key, record in remote.items() if key not in deleted}
             for key, record in remote.items():
                 fields = merged.get(key, record)["fields"]
                 for name, value in record["fields"].items():

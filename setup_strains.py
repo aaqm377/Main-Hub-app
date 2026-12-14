@@ -191,7 +191,8 @@ class SetupStrains:
             host, plasmids = self._inputs(group, selection, records)
             if self._matches(group, selection, records, links, issues):
                 raise ValueError("A matching strain already exists. Verify again to choose it.")
-            latest = max((int(key[4:-1]) for key in records if re.fullmatch(r"saqm\d+u", key)), default=0)
+            ids = records.keys() | set(state.get("deletedRecords", ()))
+            latest = max((int(key[4:-1]) for key in ids if re.fullmatch(r"saqm\d+u", key)), default=0)
         code = f"sAQM{latest + 1:03d}U"
         self.library.handle({"action": "create_table", "kind": "strain", "revision": revision,
                              "fields": {"Strain Code": code, "Host Strain": host,

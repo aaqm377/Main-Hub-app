@@ -244,9 +244,10 @@ def _comparison(text):
     return " ".join(text.casefold().split())
 
 
-def build_graph(imported, local, maps):
+def build_graph(imported, local, maps, *, deleted=()):
     """Build stable records and explicit links, using exact IDs or unique names."""
-    records = {**imported, **local}
+    deleted = set(deleted)
+    records = {key: record for key, record in {**imported, **local}.items() if key not in deleted}
     for key, record in records.items():
         if record["kind"] == "oligo":
             records[key] = {**record, "fields": normalize_oligo_parts(record["fields"])}
@@ -262,7 +263,9 @@ def build_graph(imported, local, maps):
                                   origin=record["origin"], sheet=record["sheet"], row=record["row"])
         except ValueError:
             continue
-        records.setdefault(plasmid["id"].casefold(), plasmid)
+        key = plasmid["id"].casefold()
+        if key not in deleted:
+            records.setdefault(key, plasmid)
 
     diagrams = {}
     for item in maps:
@@ -278,6 +281,8 @@ def build_graph(imported, local, maps):
             record = {"id": identifier, "kind": kind, "title": item.name, "origin": "Plasmid Map Index",
                       "fields": {"Plasmid Name": item.name}, "sheet": None, "row": None}
         key = record["id"].casefold()
+        if key in deleted:
+            continue
         records.setdefault(key, record)
         diagrams[key] = {
             "id": str(item.path), "title": item.identifier, "group": item.category, "detail": item.name,

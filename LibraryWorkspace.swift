@@ -14,6 +14,7 @@ struct LibraryRequest: Encodable {
     var relatedID: String?
     var includeSheet: Bool?
     var changes: [String: [String: String]]?
+    var deletedRows: [String]?
     var tm: PrimerTmInput?
     var sequenceKey: String?
     var translation: GenBankTranslationInput?
@@ -275,13 +276,16 @@ struct LibraryWorkspace: View {
         let revision: Int
         var newRow: LibraryTable.NewRow?
         var changes: [String: [String: String]] = [:]
+        var selectedRows: Set<String> = []
+        var deletedRows: Set<String> = []
+        var pasteStatus = ""
 
         var newFields: [String: String] { newRow.flatMap { changes[$0.id] } ?? [:] }
         var newCode: String {
             guard let newRow else { return "" }
             return newFields[newRow.idField, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        var canSave: Bool { newRow == nil ? !changes.isEmpty : !newCode.isEmpty }
+        var canSave: Bool { newRow == nil ? !changes.isEmpty || !deletedRows.isEmpty : !newCode.isEmpty }
         var cellCount: Int { changes.values.reduce(0) { $0 + $1.count } }
         var changedRecords: String { changes.count == 1 ? "1 record" : "\(changes.count) records" }
     }
@@ -315,6 +319,9 @@ struct LibraryWorkspace: View {
         } message: { draft in
             if draft.newRow != nil {
                 Text("Add \(draft.newCode) to \(categoryName(draft.category)).")
+            } else if !draft.deletedRows.isEmpty {
+                let records = draft.deletedRows.count == 1 ? "1 record" : "\(draft.deletedRows.count) records"
+                Text("Delete \(records) from this workspace." + (draft.cellCount == 0 ? "" : " Save the other table edits."))
             } else {
                 let cells = draft.cellCount == 1 ? "1 cell" : "\(draft.cellCount) cells"
                 Text("Save \(cells) in \(draft.changedRecords) to Library Hub.")
@@ -530,7 +537,7 @@ struct LibraryWorkspace: View {
                     groupedTables(visible: visible)
                 } else if let group = tables.first(where: { $0.id == category }) {
                     VStack(spacing: 0) {
-                        if group.table.rows.contains(where: \.editable) || tableDraft != nil {
+                        if !group.table.rows.isEmpty || tableDraft != nil {
                             tableActions(kind: category)
                             Divider()
                         }
@@ -572,7 +579,7 @@ struct LibraryWorkspace: View {
                             if tableDraft == nil { expandedTableGroups[kind] = newValue }
                         }
                         DisclosureGroup(isExpanded: expanded) {
-                            if group.table.rows.contains(where: \.editable) {
+                            if !group.table.rows.isEmpty {
                                 tableActions(kind: kind)
                                 Divider()
                             }
@@ -613,11 +620,19 @@ struct LibraryWorkspace: View {
                                   displayValues: nil,
                                   boldSequenceSuffix: nil)]
         } ?? []
-        return LibraryTable(columns: group.table.columns, editors: group.table.editors, rows: draftRows + rows,
+        let deleted = editingHere ? tableDraft?.deletedRows ?? [] : []
+        return LibraryTable(columns: group.table.columns, editors: group.table.editors,
+                     rows: draftRows + rows.filter { !deleted.contains($0.id) },
                      editableColumns: newRow == nil ? group.table.editableColumns : group.table.newRecordColumns,
                      newRow: newRow,
                      editing: editingHere, changes: editingHere ? tableDraft?.changes ?? [:] : [:],
-                     selection: inventorySelection, onEdit: updateTableCell)
+                     selection: inventorySelection, onEdit: updateTableCells,
+                     onSelectRows: { ids in
+                         if tableDraft?.category == group.id { tableDraft?.selectedRows = ids }
+                     },
+                     onPasteStatus: { message in
+                         if tableDraft?.category == group.id { tableDraft?.pasteStatus = message }
+                     })
             .id(group.id)
             .disabled(busy || (tableDraft != nil && !editingHere))
     }
@@ -626,13 +641,27 @@ struct LibraryWorkspace: View {
         HStack(spacing: 10) {
             if let draft = tableDraft, draft.category == kind {
                 if let newRow = draft.newRow {
-                    Text("New record · \(newRow.idField) required")
+                    Text(draft.pasteStatus.isEmpty ? "New record · \(newRow.idField) required" : draft.pasteStatus)
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text(draft.changes.isEmpty ? "Double-click a cell to edit" : "\(draft.changedRecords) edited")
-                        .font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(draft.pasteStatus.isEmpty ? "Select cells to paste · Double-click to edit" : draft.pasteStatus)
+                        if !draft.changes.isEmpty || !draft.deletedRows.isEmpty {
+                            Text("\(draft.changedRecords) edited · \(draft.deletedRows.count) marked for deletion")
+                        }
+                    }.font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if draft.newRow == nil {
+                    Button(draft.selectedRows.count > 1 ? "Delete Rows" : "Delete Row", role: .destructive) {
+                        guard var pending = tableDraft else { return }
+                        pending.deletedRows.formUnion(pending.selectedRows)
+                        for id in pending.selectedRows { pending.changes[id] = nil }
+                        pending.selectedRows.removeAll()
+                        pending.pasteStatus = ""
+                        tableDraft = pending
+                    }.disabled(draft.selectedRows.isEmpty)
+                }
                 Button(draft.newRow == nil ? "Discard Edits" : "Discard Record") { tableDraft = nil }
                 Button("Save…") { confirmTableSave = true }
                     .buttonStyle(.borderedProminent).disabled(!draft.canSave)
@@ -653,14 +682,17 @@ struct LibraryWorkspace: View {
         .disabled(busy)
     }
 
-    private func updateTableCell(_ id: String, _ column: String, _ original: String, _ value: String) {
-        guard !busy, var draft = tableDraft else { return }
-        if value == original {
-            draft.changes[id]?[column] = nil
-            if draft.changes[id]?.isEmpty == true { draft.changes[id] = nil }
-        } else {
-            draft.changes[id, default: [:]][column] = value
+    private func updateTableCells(_ edits: [LibraryTable.Edit]) {
+        guard !busy, !edits.isEmpty, var draft = tableDraft else { return }
+        for edit in edits {
+            if edit.value == edit.original {
+                draft.changes[edit.recordID]?[edit.column] = nil
+                if draft.changes[edit.recordID]?.isEmpty == true { draft.changes[edit.recordID] = nil }
+            } else {
+                draft.changes[edit.recordID, default: [:]][edit.column] = edit.value
+            }
         }
+        draft.pasteStatus = ""
         tableDraft = draft
     }
 
@@ -976,7 +1008,7 @@ struct LibraryWorkspace: View {
                 ? LibraryRequest(action: "create_table", kind: draft.category, fields: draft.newFields,
                                  revision: draft.revision)
                 : LibraryRequest(action: "save_table", kind: draft.category,
-                                 revision: draft.revision, changes: draft.changes)
+                                 revision: draft.revision, changes: draft.changes, deletedRows: draft.deletedRows.sorted())
             let reply = try await send(request)
             tableDraft = nil
             notice = reply.message ?? "Saved table changes."

@@ -493,7 +493,7 @@ class LibraryTests(unittest.TestCase):
                           changes={key: {"Notes": "Pending update", field: value}})
         self.assertEqual(self.call("catalog")["revision"], revision)
         self.call("save_table", kind="oligo", revision=revision, changes={key: {
-            "Type": "Primer", "Description": "Additional label", "Position": "5", "Date Ordered": "2026-11-21"
+            "Type": "Primer", "Description": "Additional label", "Position": "5", "Date Ordered": "11/21/2026"
         }})
         saved = {field["id"]: field["value"] for field in self.call("detail", id=key)["detail"]["fields"]}
         self.assertEqual((saved["Type"], saved["Description"], saved["Position"], saved["Date Ordered"]),
