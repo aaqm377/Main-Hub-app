@@ -2,10 +2,54 @@ import AppKit
 import SwiftUI
 import WebKit
 
+@MainActor
+final class SVGPreviewExporter {
+    fileprivate weak var webView: WKWebView?
+
+    fileprivate static func source(_ svg: String) -> String {
+        "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
+    }
+
+    func render(_ svg: String, dpi: Double, pixelLimit: Int) async throws -> (Data, CGSize) {
+        guard let webView else { throw PlotImageClipboard.CopyError.renderingFailed }
+        // Draw the browser's decoded SVG into a larger canvas so font selection
+        // and text layout come from the same renderer as the visible preview.
+        let rendered = try await webView.callAsyncJavaScript("""
+            const preview = document.querySelector('img');
+            let image = preview;
+            if (preview?.getAttribute('src') !== source) {
+                image = new Image();
+                image.src = source;
+            }
+            await image.decode();
+            const width = image.naturalWidth;
+            const height = image.naturalHeight;
+            if (!width || !height) throw new Error('The SVG has no intrinsic size.');
+            const scale = Math.min(dpi / 96, pixelLimit / Math.max(width, height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.ceil(width * scale));
+            canvas.height = Math.max(1, Math.ceil(height * scale));
+            const drawing = canvas.getContext('2d', { alpha: false });
+            drawing.fillStyle = 'white';
+            drawing.fillRect(0, 0, canvas.width, canvas.height);
+            drawing.drawImage(image, 0, 0, canvas.width, canvas.height);
+            return { png: canvas.toDataURL('image/png').split(',')[1], width, height };
+            """, arguments: ["source": Self.source(svg), "dpi": dpi, "pixelLimit": pixelLimit],
+            contentWorld: .defaultClient)
+        guard let result = rendered as? [String: Any],
+              let encoded = result["png"] as? String, let png = Data(base64Encoded: encoded),
+              let width = result["width"] as? Double, let height = result["height"] as? Double else {
+            throw PlotImageClipboard.CopyError.renderingFailed
+        }
+        return (png, CGSize(width: width * 72 / 96, height: height * 72 / 96))
+    }
+}
+
 struct SVGPreview: NSViewRepresentable {
     let svg: String
     var fillsViewport = false
     var zoom = 1.0
+    var exporter: SVGPreviewExporter? = nil
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var lastSVG = ""
@@ -30,6 +74,7 @@ struct SVGPreview: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         let view = WKWebView(frame: .zero, configuration: config)
+        exporter?.webView = view
         if fillsViewport { view.navigationDelegate = context.coordinator }
         return view
     }
@@ -39,7 +84,7 @@ struct SVGPreview: NSViewRepresentable {
         coordinator.requestedZoom = zoom
         if coordinator.lastSVG != svg {
             coordinator.lastSVG = svg
-            let encoded = Data(svg.utf8).base64EncodedString()
+            let source = SVGPreviewExporter.source(svg)
             let extra = fillsViewport ? """
                 body{padding:0;background:white}
                 img{width:100%;height:100%;object-fit:contain;border-radius:0;box-shadow:none}
@@ -54,7 +99,7 @@ struct SVGPreview: NSViewRepresentable {
                 @media(prefers-color-scheme:dark){body{background:#252629}}
                 \(extra)
                 </style>
-                <img alt="\(fillsViewport ? "Plasmid map" : "Plot preview")" src="data:image/svg+xml;base64,\(encoded)">
+                <img alt="\(fillsViewport ? "Plasmid map" : "Plot preview")" src="\(source)">
                 """, baseURL: nil)
         } else if fillsViewport {
             coordinator.applyZoom(to: view)

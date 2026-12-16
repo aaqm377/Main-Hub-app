@@ -37,6 +37,7 @@ struct PlotGallery: View {
     @State private var loading = false
     @State private var copying = false
     @State private var copyMessage: String?
+    @State private var svgExporter = SVGPreviewExporter()
 
     private var plot: GalleryPlot? { plots.first { $0.id == plotID } }
     private var version: GalleryPlot.Version? { plot?.versions.first { $0.id == versionID } }
@@ -131,7 +132,7 @@ struct PlotGallery: View {
                 .id("\(path):\(version.page ?? 0)")
                 .accessibilityLabel("Generated plot")
         } else if let path = version.path, let svg = try? String(contentsOfFile: path, encoding: .utf8) {
-            SVGPreview(svg: svg).accessibilityLabel("Plot version preview")
+            SVGPreview(svg: svg, exporter: svgExporter).accessibilityLabel("Plot version preview")
         } else {
             ContentUnavailableView("Plot file unavailable", systemImage: "doc.questionmark",
                                    description: Text(version.unavailable ?? "The plot file could not be opened."))
@@ -150,9 +151,19 @@ struct PlotGallery: View {
         copyMessage = "Copying PNG…"
         defer { copying = false }
         do {
-            let png = try await Task.detached(priority: .userInitiated) {
-                try PlotImageClipboard.png(at: url, page: page)
-            }.value
+            let png: Data
+            if url.pathExtension.lowercased() == "svg" {
+                let svg = try String(contentsOf: url, encoding: .utf8)
+                let (rendered, size) = try await svgExporter.render(
+                    svg, dpi: PlotImageClipboard.dpi, pixelLimit: PlotImageClipboard.pixelLimit)
+                png = try await Task.detached(priority: .userInitiated) {
+                    try PlotImageClipboard.png(rendered, at: size)
+                }.value
+            } else {
+                png = try await Task.detached(priority: .userInitiated) {
+                    try PlotImageClipboard.pdfPNG(at: url, page: page)
+                }.value
+            }
             try PlotImageClipboard.copy(png, to: .general)
             copyMessage = "PNG copied to clipboard."
         } catch {
@@ -191,6 +202,9 @@ struct PlotGallery: View {
 }
 
 enum PlotImageClipboard {
+    static let dpi = 300.0
+    static let pixelLimit = 6_000
+
     enum CopyError: LocalizedError {
         case unreadable, renderingFailed, clipboardUnavailable
 
@@ -203,31 +217,24 @@ enum PlotImageClipboard {
         }
     }
 
-    static func png(at url: URL, page: Int?) throws -> Data {
-        switch url.pathExtension.lowercased() {
-        case "svg":
-            guard let image = NSImage(contentsOf: url), image.isValid else { throw CopyError.unreadable }
-            return try rasterize(size: image.size) { context, bounds in
-                NSGraphicsContext.saveGraphicsState()
-                defer { NSGraphicsContext.restoreGraphicsState() }
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-                image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
-            }
-        case "pdf":
-            guard let page = CGPDFDocument(url as CFURL)?.page(at: page ?? 1) else {
-                throw CopyError.unreadable
-            }
-            let crop = page.getBoxRect(.cropBox)
-            let size = page.rotationAngle % 180 == 0 ? crop.size : CGSize(width: crop.height, height: crop.width)
-            return try rasterize(size: size) { context, bounds in
-                context.clip(to: bounds)
-                context.concatenate(page.getDrawingTransform(.cropBox, rect: bounds, rotate: 0,
-                                                            preserveAspectRatio: true))
-                context.drawPDFPage(page)
-            }
-        default:
+    static func pdfPNG(at url: URL, page: Int?) throws -> Data {
+        guard url.pathExtension.lowercased() == "pdf",
+              let page = CGPDFDocument(url as CFURL)?.page(at: page ?? 1) else {
             throw CopyError.unreadable
         }
+        let crop = page.getBoxRect(.cropBox)
+        let size = page.rotationAngle % 180 == 0 ? crop.size : CGSize(width: crop.height, height: crop.width)
+        return try rasterize(size: size) { context, bounds in
+            context.clip(to: bounds)
+            context.concatenate(page.getDrawingTransform(.cropBox, rect: bounds, rotate: 0,
+                                                        preserveAspectRatio: true))
+            context.drawPDFPage(page)
+        }
+    }
+
+    static func png(_ data: Data, at size: CGSize) throws -> Data {
+        guard let bitmap = NSBitmapImageRep(data: data) else { throw CopyError.renderingFailed }
+        return try encodePNG(bitmap, size: size)
     }
 
     private static func rasterize(size: CGSize, draw: (CGContext, CGRect) -> Void) throws -> Data {
@@ -236,7 +243,7 @@ enum PlotImageClipboard {
         }
         // Render vector plots at 300 dpi, independent of the window and display.
         // Bound memory for unusually large SVGs or PDF pages.
-        let scale = min(300.0 / 72.0, 6_000 / max(size.width, size.height))
+        let scale = min(dpi / 72, Double(pixelLimit) / max(size.width, size.height))
         let width = max(1, Int((size.width * scale).rounded(.up)))
         let height = max(1, Int((size.height * scale).rounded(.up)))
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
@@ -250,7 +257,10 @@ enum PlotImageClipboard {
         context.fill(bounds)
         draw(context, bounds)
         guard let image = context.makeImage() else { throw CopyError.renderingFailed }
-        let bitmap = NSBitmapImageRep(cgImage: image)
+        return try encodePNG(NSBitmapImageRep(cgImage: image), size: size)
+    }
+
+    private static func encodePNG(_ bitmap: NSBitmapImageRep, size: CGSize) throws -> Data {
         bitmap.size = size
         guard let png = bitmap.representation(using: .png, properties: [:]) else {
             throw CopyError.renderingFailed
