@@ -1,6 +1,8 @@
 import AppKit
+import ImageIO
 import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct GalleryPlot: Decodable, Identifiable {
     struct Version: Decodable, Identifiable {
@@ -233,8 +235,11 @@ enum PlotImageClipboard {
     }
 
     static func png(_ data: Data, at size: CGSize) throws -> Data {
-        guard let bitmap = NSBitmapImageRep(data: data) else { throw CopyError.renderingFailed }
-        return try encodePNG(bitmap, size: size)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw CopyError.renderingFailed
+        }
+        return try encodePNG(image, size: size)
     }
 
     private static func rasterize(size: CGSize, draw: (CGContext, CGRect) -> Void) throws -> Data {
@@ -257,15 +262,26 @@ enum PlotImageClipboard {
         context.fill(bounds)
         draw(context, bounds)
         guard let image = context.makeImage() else { throw CopyError.renderingFailed }
-        return try encodePNG(NSBitmapImageRep(cgImage: image), size: size)
+        return try encodePNG(image, size: size)
     }
 
-    private static func encodePNG(_ bitmap: NSBitmapImageRep, size: CGSize) throws -> Data {
-        bitmap.size = size
-        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+    private static func encodePNG(_ image: CGImage, size: CGSize) throws -> Data {
+        let png = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            png, UTType.png.identifier as CFString, 1, nil
+        ) else {
             throw CopyError.renderingFailed
         }
-        return png
+        // Both the WebKit canvas and the PDF bitmap supply sRGB pixels.
+        // Keep that color space explicit when writing the physical resolution.
+        let properties: [CFString: Any] = [
+            kCGImagePropertyDPIWidth: Double(image.width) * 72 / size.width,
+            kCGImagePropertyDPIHeight: Double(image.height) * 72 / size.height,
+            kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGsRGBIntent: 0],
+        ]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw CopyError.renderingFailed }
+        return png as Data
     }
 
     @MainActor

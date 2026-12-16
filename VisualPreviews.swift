@@ -29,7 +29,7 @@ final class SVGPreviewExporter {
             const canvas = document.createElement('canvas');
             canvas.width = Math.max(1, Math.ceil(width * scale));
             canvas.height = Math.max(1, Math.ceil(height * scale));
-            const drawing = canvas.getContext('2d', { alpha: false });
+            const drawing = canvas.getContext('2d', { alpha: false, colorSpace: 'srgb' });
             drawing.fillStyle = 'white';
             drawing.fillRect(0, 0, canvas.width, canvas.height);
             drawing.drawImage(image, 0, 0, canvas.width, canvas.height);
