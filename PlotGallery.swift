@@ -35,6 +35,8 @@ struct PlotGallery: View {
     @State private var versionID = ""
     @State private var warnings: [String] = []
     @State private var loading = false
+    @State private var copying = false
+    @State private var copyMessage: String?
 
     private var plot: GalleryPlot? { plots.first { $0.id == plotID } }
     private var version: GalleryPlot.Version? { plot?.versions.first { $0.id == versionID } }
@@ -60,7 +62,11 @@ struct PlotGallery: View {
             }
         }
         .task(id: LoadKey(run: run, revision: revision)) { await load() }
-        .onChange(of: plotID) { _, _ in selectVersion() }
+        .onChange(of: plotID) { _, _ in
+            copyMessage = nil
+            selectVersion()
+        }
+        .onChange(of: versionID) { _, _ in copyMessage = nil }
     }
 
     private struct LoadKey: Equatable {
@@ -85,13 +91,26 @@ struct PlotGallery: View {
     @ViewBuilder private var detail: some View {
         if let plot, let version {
             VStack(spacing: 0) {
-                HStack {
-                    Picker("Version", selection: $versionID) {
-                        ForEach(plot.versions) { Text($0.label).tag($0.id) }
-                    }.fixedSize(horizontal: true, vertical: false)
-                    Spacer()
-                    if version.editable {
-                        Button("Edit Plot") { edit(plot.id, version.editSource ? version.id : nil) }
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack {
+                        Picker("Version", selection: $versionID) {
+                            ForEach(plot.versions) { Text($0.label).lineLimit(1).tag($0.id) }
+                        }
+                        Spacer(minLength: 8)
+                        if version.editable {
+                            Button("Edit Plot") { edit(plot.id, version.editSource ? version.id : nil) }
+                                .fixedSize()
+                        }
+                        Button("Copy to Clipboard") {
+                            guard let path = version.path else { return }
+                            Task { await copyPlot(at: URL(fileURLWithPath: path), page: version.page) }
+                        }
+                        .fixedSize()
+                        .disabled(version.path == nil || copying)
+                        .help("Copy the selected plot version as a full-size PNG")
+                    }
+                    if let copyMessage {
+                        Text(copyMessage).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding(12)
@@ -125,7 +144,24 @@ struct PlotGallery: View {
                      versions.first { $0.path != nil } ?? versions.first)?.id ?? ""
     }
 
+    @MainActor
+    private func copyPlot(at url: URL, page: Int?) async {
+        copying = true
+        copyMessage = "Copying PNG…"
+        defer { copying = false }
+        do {
+            let png = try await Task.detached(priority: .userInitiated) {
+                try PlotImageClipboard.png(at: url, page: page)
+            }.value
+            try PlotImageClipboard.copy(png, to: .general)
+            copyMessage = "PNG copied to clipboard."
+        } catch {
+            copyMessage = error.localizedDescription
+        }
+    }
+
     private func load() async {
+        copyMessage = nil
         guard !run.isEmpty else {
             plots = []
             plotID = nil
@@ -151,6 +187,83 @@ struct PlotGallery: View {
             warnings = [error.localizedDescription]
         }
         loading = false
+    }
+}
+
+enum PlotImageClipboard {
+    enum CopyError: LocalizedError {
+        case unreadable, renderingFailed, clipboardUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: "The selected plot file or page could not be opened."
+            case .renderingFailed: "The selected plot could not be rendered as a PNG."
+            case .clipboardUnavailable: "The clipboard could not accept the PNG."
+            }
+        }
+    }
+
+    static func png(at url: URL, page: Int?) throws -> Data {
+        switch url.pathExtension.lowercased() {
+        case "svg":
+            guard let image = NSImage(contentsOf: url), image.isValid else { throw CopyError.unreadable }
+            return try rasterize(size: image.size) { context, bounds in
+                NSGraphicsContext.saveGraphicsState()
+                defer { NSGraphicsContext.restoreGraphicsState() }
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+                image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
+            }
+        case "pdf":
+            guard let page = CGPDFDocument(url as CFURL)?.page(at: page ?? 1) else {
+                throw CopyError.unreadable
+            }
+            let crop = page.getBoxRect(.cropBox)
+            let size = page.rotationAngle % 180 == 0 ? crop.size : CGSize(width: crop.height, height: crop.width)
+            return try rasterize(size: size) { context, bounds in
+                context.clip(to: bounds)
+                context.concatenate(page.getDrawingTransform(.cropBox, rect: bounds, rotate: 0,
+                                                            preserveAspectRatio: true))
+                context.drawPDFPage(page)
+            }
+        default:
+            throw CopyError.unreadable
+        }
+    }
+
+    private static func rasterize(size: CGSize, draw: (CGContext, CGRect) -> Void) throws -> Data {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
+            throw CopyError.renderingFailed
+        }
+        // Render vector plots at 300 dpi, independent of the window and display.
+        // Bound memory for unusually large SVGs or PDF pages.
+        let scale = min(300.0 / 72.0, 6_000 / max(size.width, size.height))
+        let width = max(1, Int((size.width * scale).rounded(.up)))
+        let height = max(1, Int((size.height * scale).rounded(.up)))
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw CopyError.renderingFailed
+        }
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(bounds)
+        draw(context, bounds)
+        guard let image = context.makeImage() else { throw CopyError.renderingFailed }
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        bitmap.size = size
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw CopyError.renderingFailed
+        }
+        return png
+    }
+
+    @MainActor
+    static func copy(_ png: Data, to pasteboard: NSPasteboard) throws {
+        let item = NSPasteboardItem()
+        guard item.setData(png, forType: .png) else { throw CopyError.clipboardUnavailable }
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([item]) else { throw CopyError.clipboardUnavailable }
     }
 }
 

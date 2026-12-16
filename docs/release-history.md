@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.39.0** | **83** | Installed bundle signature verified. |
-| Main Hub Check | **0.39.0** | **82** | Installed bundle signature and native Records editing verified. |
+| Main Hub | **0.40.0** | **85** | Installed bundle signature verified. |
+| Main Hub Check | **0.40.0** | **84** | Installed bundle signature and PNG copy and paste verified. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-16 | **0.40.0** | Minor | Run Hub Plots can copy the selected plot version as a full-size PNG from its SVG or PDF page. | Signed builds 84–85 and 64 automated tests passed. Main Hub Check copied a saved plot to Preview as a 300 dpi PNG. Rendering checks verified the selected PDF page and a 5966 × 4164 pixel SVG export. |
 | 2026-12-14 | **0.39.0** | Minor | Records tables support rectangular cell selection, Excel clipboard paste, and confirmed deletion from the local Library. Fixed Sheets sync when a rich-text run omits its zero start index. | Signed builds 82–83 and 64 automated tests passed. Main Hub Check verified drag and Shift-click selection, multiline paste, single-cell editing, and saving a staged deletion with the pasted edits. |
 | 2026-12-09 | **0.38.0** | Minor | Improved AlphaFold viewport icon contrast and added chain tracks with Control-drag selection. Each region uses a matching color on its track, the PAE heatmap, and the 3D structure. | Signed builds 80–81 and 62 automated tests passed. Main Hub Check verified native range dragging and additive Control-click. WebKit tests verified Control-drag, protein and RNA tracks, ion selection, toolbar contrast, and matching colors on two example models. |
 | 2026-12-09 | **0.37.0** | Minor | Added an offline AlphaFold Viewer under Library Hub Tools. It opens Server results ZIPs, switches model ranks, links the PAE heatmap to the structure, and exports the selected mmCIF. | Signed builds 77–78 and 62 automated tests passed. Main Hub Check opened the example from a results folder, switched ranks, selected and cleared positions, showed job inputs, and offered the selected model for export. A WebKit test confirmed a PAE selection spanning chains A and B for both the first and fifth models. |
