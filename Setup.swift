@@ -694,15 +694,15 @@ private struct ConfigurationModules: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(["data_import", "df_transform", "plotting"], id: \.self) { key in
-                Picker(key == "data_import" ? "Data Import" : key.replacingOccurrences(of: "_", with: " "), selection: Binding(
+            ForEach([("data_import", "Data Import"), ("df_transform", "Transform"), ("plotting", "Plotting")], id: \.0) { key, title in
+                Picker(title, selection: Binding(
                     get: { modules[key] ?? "" }, set: { modules[key] = $0 })) {
                     Text(key == "data_import" ? "Choose an importer" : "Choose a module").tag("")
                     ForEach(catalog.filter { $0.stage == key }) { Text($0.label).tag($0.id) }
                 }
             }
             HStack {
-                Picker("Analysis step", selection: $nextAnalysis) {
+                Picker("Analysis", selection: $nextAnalysis) {
                     Text("Optional").tag("")
                     ForEach(catalog.filter { $0.stage == "data_analysis" }) { Text($0.label).tag($0.id) }
                 }
