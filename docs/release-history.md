@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.40.2** | **89** | Installed bundle signature verified. |
-| Main Hub Check | **0.40.2** | **88** | Installed bundle signature and sRGB PNG clipboard paste verified. |
+| Main Hub | **0.40.3** | **91** | Installed bundle signature verified. |
+| Main Hub Check | **0.40.3** | **90** | Installed bundle signature and native Data Import picker verified. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | **0.40.3** | Patch | The YAML builder shows five descriptive Data Import titles in Main Hub and Marimo. Single-wavelength snapshots carry their wavelength and plate dimensions into the generated YAML. | Main Hub Check displayed all five titles and built and validated a single-wavelength YAML draft. The native suite and shared importer checks passed. [Shared configuration change](https://github.com/aaqm377/experiments/commit/aca0ab0) |
 | 2026-12-16 | **0.40.2** | Patch | Copy to Clipboard retains sRGB color tagging when setting PNG resolution, so the title and plot colors paste as displayed. | Main Hub Check pasted 261215 plot (2) v3 into Preview at 5966 × 4163 pixels and 300 dpi. Pixel comparison verified the WebKit image, including the title and all five bar fills. All 64 automated tests passed. |
 | 2026-12-16 | **0.40.1** | Patch | Run Hub copies SVG plots through the same WebKit renderer as the preview so the PNG preserves the fonts and layout. | Main Hub Check copied 261120 plot (3) v1 to Preview at 4754 × 2363 pixels and 300 dpi. All 64 automated tests passed. |
 | 2026-12-16 | **0.40.0** | Minor | Run Hub Plots can copy the selected plot version as a full-size PNG from its SVG or PDF page. | Signed builds 84–85 and 64 automated tests passed. Main Hub Check copied a saved plot to Preview as a 300 dpi PNG. Rendering checks verified the selected PDF page and a 5966 × 4164 pixel SVG export. |

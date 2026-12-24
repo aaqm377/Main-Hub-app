@@ -695,9 +695,9 @@ private struct ConfigurationModules: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(["data_import", "df_transform", "plotting"], id: \.self) { key in
-                Picker(key.replacingOccurrences(of: "_", with: " "), selection: Binding(
+                Picker(key == "data_import" ? "Data Import" : key.replacingOccurrences(of: "_", with: " "), selection: Binding(
                     get: { modules[key] ?? "" }, set: { modules[key] = $0 })) {
-                    Text("Choose a module").tag("")
+                    Text(key == "data_import" ? "Choose an importer" : "Choose a module").tag("")
                     ForEach(catalog.filter { $0.stage == key }) { Text($0.label).tag($0.id) }
                 }
             }
