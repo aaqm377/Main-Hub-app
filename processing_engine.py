@@ -36,9 +36,13 @@ class ProcessingSession:
         run = describe_run(path)
         if not run.has_config:
             raise ValueError("The selected run needs a master configuration before processing.")
-        drive = matching_source_files(run)
+        flow = run.import_module == "extract_flow"
+        drive = () if flow else matching_source_files(run)
         raw = run.raw_files
         if action == "inputs":
+            if flow:
+                return {"flowCount": len(raw), "sources": [], "twoSources": False,
+                        "readiness": [self.stage_row(stage) for stage in inspect_run_pipeline(run)]}
             primary, secondary = default_pipeline_sources(run, drive, raw)
             return {"sources": [{"path": str(path), "label": f"{path.name} · {origin}"}
                                 for paths, origin in [(drive, "Drive"), (raw, "raw_data")] for path in paths],

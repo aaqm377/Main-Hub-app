@@ -103,8 +103,9 @@ class Session:
             run = describe_run(selected.path) if selected and selected.path.is_dir() and not selected.path.is_symlink() else None
             plan = build_selective_pipeline_plan(run, use_recommendation=True) if run and run.has_config else None
             lifecycle = describe_experiment_lifecycle(run, plan)
+            unit = "flow acquisition(s)" if run and run.import_module == "extract_flow" else "raw workbook(s)"
             return {"status": run.status if run else "", "hasConfig": bool(run and run.has_config),
-                    "summary": f"{run.run_date or 'Undated'} · {len(run.raw_files)} raw workbook(s)" if run else "",
+                    "summary": f"{run.run_date or 'Undated'} · {len(run.raw_files)} {unit}" if run else "",
                     "steps": [vars(step) for step in lifecycle.steps], "nextAction": lifecycle.next_action,
                     "resultsAvailable": lifecycle.results_available}
         if action == "workspace_search":

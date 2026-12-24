@@ -1,5 +1,7 @@
 """Native setup draft commands using Main Hub's workbook and YAML services."""
 
+import yaml
+from functions.pipeline_stages import is_flow
 from contextlib import nullcontext
 from hashlib import sha256
 from pathlib import Path
@@ -59,6 +61,19 @@ class SetupSession:
         self.initial_strain_selections = {}
 
     def handle(self, request):
+        response = self._handle(request)
+        if request["action"] in {"start", "rename", "open_config"} and response.get("yaml"):
+            try:
+                config = yaml.safe_load(response["yaml"])
+            except yaml.YAMLError:
+                return response  # Keep malformed saved YAML editable.
+            if isinstance(config, dict) and is_flow(config):
+                settings = (config.get("plotting") or {}).get("params") or {}
+                response["flowOptions"] = {key: bool(settings.get(key, True))
+                                           for key in ("histograms", "violins", "include_ratio")}
+        return response
+
+    def _handle(self, request):
         action = request["action"]
         if action == "catalog":
             runs = discover_runs(self.root)
@@ -103,6 +118,14 @@ class SetupSession:
                                       plate_format=request["plateFormat"], plate_count=count,
                                       default_plate_type=request["plateType"])
             yaml_text = result.config_text
+            if request["mode"] == "new" and request.get("flow"):
+                request = dict(request, modules={
+                    m.step: m.key for m in discover_config_modules(self.workspace / "functions")
+                    if m.file == "flow"})
+                preview = self.build_yaml(self.root / result.draft.experiment_name, request,
+                                          result.draft.plate_format)
+                self.check_config(preview)
+                yaml_text = preview.yaml_text
             if source is not None and request["mode"] == "clone":
                 with TemporaryDirectory() as tmp:
                     preview = build_plate_setup_preview(result.draft, preview_root=tmp)
@@ -208,9 +231,15 @@ class SetupSession:
     def build_yaml(self, path, request, plate_format=None):
         modules = {m.key: m for m in discover_config_modules(self.workspace / "functions")}
         chosen = request["modules"]
+        plotting = modules[chosen["plotting"]]
+        if plotting.file == "flow":
+            settings = plotting.params
+            for key in ("histograms", "violins", "include_ratio"):
+                if key in (request.get("flowOptions") or {}):
+                    settings[key] = request["flowOptions"][key]
         return build_master_config_preview(
             path, data_import=modules[chosen["data_import"]],
-            df_transform=modules[chosen["df_transform"]], plotting=modules[chosen["plotting"]],
+            df_transform=modules[chosen["df_transform"]], plotting=plotting,
             data_analysis=[modules[key] for key in request.get("analysis", [])],
             plate_format=plate_format,
         )

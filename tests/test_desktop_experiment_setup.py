@@ -330,6 +330,30 @@ class DesktopExperimentSetupTests(unittest.TestCase):
         self.assertEqual([group["strain"]["code"] for group in reviewed], [candidate["id"]] * 2)
         self.assertEqual([group["plasmids"] for group in reviewed], [linked["plasmids"]] * 2)
 
+    def test_flow_setup_and_preflight(self):
+        options = dict(histograms=True, violins=False, include_ratio=False)
+        draft = self.setup("start", mode="new", date="261224", family="flow_check",
+                           plateFormat=24, plateCount=1, plateType="Readout",
+                           flow=True, flowOptions=options)
+        self.assertEqual(draft["flowOptions"], options)
+        self.assertIn("plate_format: 24", draft["yaml"])
+        self.assertIn("module_type: extract_flow", draft["yaml"])
+        self.setup("edit_wells", wells=["A1"], values={"condition": "HM071"})
+        review = self.setup("preview", yaml=draft["yaml"])
+        run = Path(self.setup("save", token=review["token"], confirmed=True)["saved"])
+        inputs = ProcessingSession(self.workspace)
+        self.assertEqual(inputs.handle(dict(action="inputs", run=run.name))["flowCount"], 0)
+        (run / "raw_data" / "sample-1.fcs").touch()
+        self.assertEqual(inputs.handle(dict(action="inputs", run=run.name))["flowCount"], 1)
+        plan = inputs.handle(dict(action="plan", run=run.name, mode="recommended"))
+        self.assertTrue(plan["token"], plan)
+        self.assertIn("plotting", plan["stages"])
+        self.assertEqual(self.setup("start", mode="edit", source=run.name, plateCount=1)["flowOptions"], options)
+        clone = self.setup("start", mode="clone", source=run.name, date="261225",
+                           plateFormat=24, plateCount=1, plateType="Readout")
+        self.assertEqual(clone["flowOptions"], options)
+        self.assertIn("data_file: .", clone["yaml"])
+
     def test_standalone_yaml_and_processing_preflight(self):
         name, yaml = self.create_draft()
         preview = self.setup("preview", yaml=yaml)

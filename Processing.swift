@@ -40,6 +40,7 @@ struct ProcessingReply: Decodable {
         var finished: Bool { ["succeeded", "failed", "canceled"].contains(status) }
     }
 
+    var flowCount: Int?
     var sources: [Source]?
     var twoSources: Bool?
     var primary: String?
@@ -177,7 +178,7 @@ struct ProcessingWorkspace: View {
                 }
             }
         } message: {
-            Text("If Import runs, selected Drive workbooks can replace files with the same names in raw_data.")
+            Text(inputs.flowCount != nil ? "Import uses all flow files under raw_data." : "If Import runs, selected Drive workbooks can replace files with the same names in raw_data.")
         }
     }
 
@@ -189,7 +190,12 @@ struct ProcessingWorkspace: View {
                     .font(.callout.weight(.medium))
             }
             if let reason = plan.reason { Text(reason).font(.callout).foregroundStyle(.secondary) }
-            sourcePicker("Primary source · OD/reference or snapshot", selection: $primary)
+            if let count = inputs.flowCount {
+                Text("Flow · \(count) acquisitions in raw_data")
+                Text("Import reads all .fcs and .facs files, including subfolders.").font(.callout)
+            } else {
+                sourcePicker("Primary source · OD/reference or snapshot", selection: $primary)
+            }
             if inputs.twoSources == true {
                 sourcePicker("Secondary source · wavelength or time series", selection: $secondary)
             }

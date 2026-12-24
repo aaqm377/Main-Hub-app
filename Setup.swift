@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct SetupRequest: Encodable {
     let action: String
     var mode: String? = nil
+    var flow: Bool? = nil
+    var flowOptions: [String: Bool]? = nil
     var date: String? = nil
     var family: String? = nil
     var source: String? = nil
@@ -70,6 +72,7 @@ struct SetupReply: Decodable {
     var families: [String]?
     var conditionMarkdown: String?
     var conditionCSV: String?
+    var flowOptions: [String: Bool]?
     var modules: [Module]?
     var defaultModules: [String: String]?
     var layoutFields: [String]?
@@ -102,6 +105,13 @@ struct SetupWorkspace: View {
     @State private var draft = SetupReply()
     @State private var stage = "Start"
     @State private var mode = "new"
+    @State private var flow = false
+    @State private var flowHistograms = true
+    @State private var flowViolins = true
+    @State private var flowRatio = true
+    private var flowOptions: [String: Bool] {
+        ["histograms": flowHistograms, "violins": flowViolins, "include_ratio": flowRatio]
+    }
     @State private var date = Self.today()
     @State private var family = ""
     @State private var source = ""
@@ -261,6 +271,12 @@ struct SetupWorkspace: View {
 
     private var start: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if mode == "new" {
+                Picker("Input", selection: $flow) {
+                    Text("Plate Reader").tag(false)
+                    Text("Flow").tag(true)
+                }.pickerStyle(.segmented)
+            }
             Picker("Mode", selection: $mode) {
                 Text("Start a new family").tag("new")
                 Text("Clone an existing run").tag("clone")
@@ -281,18 +297,27 @@ struct SetupWorkspace: View {
                 plateFormatPicker(selection: $format)
                 Stepper("Plates: \(plateCount)", value: $plateCount, in: 1...8)
                 plateTypePicker("Plate type", selection: $plateType)
+                if flow {
+                    Text("Match numbered .fcs or .facs files in raw_data to readout wells by $WELLID.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        Toggle("Histograms", isOn: $flowHistograms)
+                        Toggle("Dot violins", isOn: $flowViolins)
+                        Toggle("Detector ratio", isOn: $flowRatio)
+                    }.toggleStyle(.checkbox)
+                }
             }
             Button(mode == "edit" ? "Load Saved Run" : "Create Setup Draft") {
                 Task {
                     await perform {
-                        let loaded = try await send(SetupRequest(action: "start", mode: mode, date: date, family: family,
+                        let loaded = try await send(SetupRequest(action: "start", mode: mode, flow: flow, flowOptions: flowOptions, date: date, family: family,
                                                                  source: source, plateFormat: format, plateCount: plateCount,
                                                                  plateType: plateType))
                         loadDraft(loaded)
                         if mode != "edit" { stage = "Conditions" }
                     }
                 }
-            }.buttonStyle(.borderedProminent).disabled(mode != "new" && source.isEmpty)
+            }.buttonStyle(.borderedProminent).disabled(mode == "new" ? (flow && !flowHistograms && !flowViolins) : source.isEmpty)
             if editMode { renameTools }
             if draft.mode != "new" && !selectedRun.isEmpty {
                 DisclosureGroup("Build master_config.yaml for the selected run") {
@@ -323,6 +348,17 @@ struct SetupWorkspace: View {
 
     private func loadDraft(_ loaded: SetupReply) {
         draft = loaded
+        analysis = []
+        nextAnalysis = ""
+        modules = catalog.defaultModules ?? [:]
+        if let options = loaded.flowOptions {
+            flowHistograms = options["histograms"] ?? true
+            flowViolins = options["violins"] ?? true
+            flowRatio = options["include_ratio"] ?? true
+            for item in catalog.modules ?? [] where item.id.contains(":flow:") {
+                modules[item.stage] = item.id
+            }
+        }
         strainSelections = loaded.strainSelections ?? [:]
         originalStrainSelections = strainSelections
         plate = 1
@@ -605,12 +641,12 @@ struct SetupWorkspace: View {
 
     private var configuration: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ConfigurationModules(catalog: catalog.modules ?? [], modules: $modules, analysis: $analysis,
+            ConfigurationModules(catalog: (catalog.modules ?? []).filter { $0.id.contains(":flow:") == (draft.flowOptions != nil) }, modules: $modules, analysis: $analysis,
                                  nextAnalysis: $nextAnalysis)
             Button("Build YAML") {
                 Task {
                     await perform {
-                        let result = try await send(SetupRequest(action: "build_yaml", modules: modules, analysis: analysis))
+                        let result = try await send(SetupRequest(action: "build_yaml", flowOptions: draft.flowOptions, modules: modules, analysis: analysis))
                         yaml = result.yaml ?? ""
                         status = "Built and validated the master configuration."
                     }
@@ -701,12 +737,14 @@ private struct ConfigurationModules: View {
                     ForEach(catalog.filter { $0.stage == key }) { Text($0.label).tag($0.id) }
                 }
             }
-            HStack {
-                Picker("Analysis", selection: $nextAnalysis) {
-                    Text("Optional").tag("")
-                    ForEach(catalog.filter { $0.stage == "data_analysis" }) { Text($0.label).tag($0.id) }
+            if catalog.contains(where: { $0.stage == "data_analysis" }) {
+                HStack {
+                    Picker("Analysis", selection: $nextAnalysis) {
+                        Text("Optional").tag("")
+                        ForEach(catalog.filter { $0.stage == "data_analysis" }) { Text($0.label).tag($0.id) }
+                    }
+                    Button("Add") { analysis.append(nextAnalysis) }.disabled(nextAnalysis.isEmpty)
                 }
-                Button("Add") { analysis.append(nextAnalysis) }.disabled(nextAnalysis.isEmpty)
             }
             ForEach(analysis.indices, id: \.self) { index in
                 HStack {
@@ -808,6 +846,11 @@ private struct SavedConfiguration: View {
     private func loadDraft(_ action: String) async throws {
         token = nil
         let value = try await send(SetupRequest(action: action, source: run, modules: modules, analysis: analysis))
+        if action == "open_config", value.flowOptions != nil {
+            for item in catalog where item.id.contains(":flow:") {
+                modules[item.stage] = item.id
+            }
+        }
         yaml = value.yaml ?? ""
     }
 

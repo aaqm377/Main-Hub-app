@@ -6,8 +6,8 @@ Reconciled on **2026-12-01** against the GitHub branches, [project history](http
 
 | App | Installed version | Build | Verification |
 | --- | --- | --- | --- |
-| Main Hub | **0.40.4** | **93** | Installed bundle signature verified. |
-| Main Hub Check | **0.40.4** | **92** | Installed bundle signature and native configuration labels verified. |
+| Main Hub | **0.41.0** | **96** | Installed bundle signature verified. |
+| Main Hub Check | **0.41.0** | **95** | Installed bundle signature verified. Flow controls exercised in Check build 94. |
 
 The production and test bundles use the same release version and have distinct build numbers. The GitHub audit found no existing release tags. The local verification notes below describe each update at the time it was recorded. The first public Main-Hub-app snapshot includes the native application through 0.20.3.
 
@@ -15,6 +15,7 @@ The production and test bundles use the same release version and have distinct b
 
 | Date | Version | Change type | App update | Evidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | **0.41.0** | Minor | Plate Reader and Flow tabs share the plate setup workflow. Flow offers histograms, dot violins and detector ratios. Process reads the run's FCS acquisitions. | Native Check created a 96-well draft with all three Flow modules. A 24-well run produced six indexed plots. All 65 native tests passed. Builds 95 and 96 passed signature verification. [Shared pipeline published on main](https://github.com/aaqm377/experiments/commit/2999cd6) |
 | 2026-12-24 | **0.40.4** | Patch | Transform, Plotting, and Analysis use descriptive titles in both YAML builders. Summary Statistics is labeled as a placeholder. | Check displayed the new configuration labels. All 64 app tests and 15 configuration tests passed. [Shared templates published on main](https://github.com/aaqm377/experiments/commit/494b59b) |
 | 2026-12-24 | **0.40.3** | Patch | The YAML builder shows five descriptive Data Import titles in Main Hub and Marimo. Single-wavelength snapshots carry their wavelength and plate dimensions into the generated YAML. | Main Hub Check displayed all five titles and built and validated a single-wavelength YAML draft. The native suite and shared importer checks passed. [Shared configuration change](https://github.com/aaqm377/experiments/commit/aca0ab0) |
 | 2026-12-16 | **0.40.2** | Patch | Copy to Clipboard retains sRGB color tagging when setting PNG resolution, so the title and plot colors paste as displayed. | Main Hub Check pasted 261215 plot (2) v3 into Preview at 5966 × 4163 pixels and 300 dpi. Pixel comparison verified the WebKit image, including the title and all five bar fills. All 64 automated tests passed. |
